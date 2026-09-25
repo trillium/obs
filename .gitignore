@@ -23,3 +23,8 @@ scenes/macbook-pro-scenes.json
 # Python bytecode embeds absolute local paths
 __pycache__/
 *.pyc
+
+# Local runtime / machine-local state — never commit
+.runtime/
+.beads/export-state.json
+.beads/interactions.jsonl
