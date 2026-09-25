@@ -19,3 +19,9 @@ scenes/macbook-pro-scenes.json
 
 # TS build artifacts
 *.tsbuildinfo
+__pycache__/
+
+# Local runtime / machine-local state — never commit
+.runtime/
+.beads/export-state.json
+.beads/interactions.jsonl
