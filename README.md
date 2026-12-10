@@ -88,7 +88,7 @@ stdlib only.
 
 ```bash
 scripts/feed-doctor              # live check (ssh to mini1 + tailnet HTTP/WS)
-scripts/feed-doctor --self-test  # canned healthy + frozen scenarios, no network
+scripts/feed-doctor --self-test  # canned healthy + frozen scenarios, loopback only
 scripts/feed-doctor --log-file <recorded bridge log>  # offline triage
 ```
 
