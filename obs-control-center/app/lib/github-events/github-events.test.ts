@@ -1,6 +1,6 @@
-// Intent: the task's goal for part github-events - only public repositories
-// appear, polling reuses the ETag within the rate limit, toasts show one at a
-// time for 6 s, and chat posts only for releases and merged PRs, once a minute.
+// Intent: only public repositories ever appear, polling reuses the ETag within the
+// rate limit, toasts show one at a time for 6 s, and chat posts only for releases
+// and merged PRs, once a minute.
 // fixtures/public-events.json is trimmed from live api.github.com answers.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
