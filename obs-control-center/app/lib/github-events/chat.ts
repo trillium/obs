@@ -21,8 +21,9 @@ export interface ChatOptions {
 
 /**
  * Posts one chat line through Firebot's local API for releases and merged
- * pull requests, at most one per CHAT_INTERVAL_MS. Returns whether it posted.
- * Failure to reach Firebot is swallowed: a missing chat line must never stop
+ * pull requests, at most one per CHAT_INTERVAL_MS. Returns whether Firebot
+ * accepted the request, not whether the line reached Twitch: Firebot answers
+ * success even when it skips the effect (for example, signed out). Failure to reach Firebot is swallowed: a missing chat line must never stop
  * the toasts.
  */
 export function createChatPoster(options: ChatOptions) {

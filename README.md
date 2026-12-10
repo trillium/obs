@@ -261,4 +261,6 @@ Environment for `npm start`:
   calls an hour. Keep it on the machine that runs the control center.
 - `GITHUB_CHAT=1` (optional): also post one chat line for a release or merged
   pull request, at most one a minute, through Firebot's local API at
-  `FIREBOT_URL` (default `http://127.0.0.1:7472`). Off by default.
+  `FIREBOT_URL` (default `http://127.0.0.1:7472`). Off by default. Firebot
+  sends the line only while it is signed in to the streamer account and
+  connected to Twitch chat; it accepts the request either way.
