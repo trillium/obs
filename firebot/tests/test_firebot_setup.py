@@ -1,8 +1,6 @@
 """Tests for the firebot/ setup files, importer and rowing snapshot.
 
 Run: python3 firebot/tests/test_firebot_setup.py
-Intent source: the firebot-basics brief (alerts, seven commands, one timer,
-import with Firebot quit, under the lock, after a backup, never live).
 """
 
 import importlib.util
@@ -169,6 +167,22 @@ class Installer(unittest.TestCase):
         self.assertEqual(out.returncode, 2)
         self.assertIn("lock", out.stderr)
         self.assertFalse((self.profile / "timers.json").exists())
+
+    def test_lock_is_taken_before_the_profile_is_read(self):
+        (self.profile / "chat/commands.json").write_text("{ not json")
+        self.lock.mkdir()
+        out = self.run_install()
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("lock", out.stderr)
+
+    def test_any_firebot_process_blocks_the_import(self):
+        # Firebot ignores --fbuser-data-directory as its first argument, so the
+        # flag must not make a running instance look harmless.
+        installer = load_module("install_mod", "install.py")
+        ps = ('/Applications/Firebot.app/Contents/MacOS/Firebot v5 '
+              '--fbuser-data-directory=/tmp/elsewhere\n/usr/bin/python3 x.py')
+        self.assertTrue(installer.firebot_running(ps))
+        self.assertFalse(installer.firebot_running("/usr/bin/python3 x.py"))
 
     def test_backs_up_then_merges_and_releases_lock(self):
         out = self.run_install()

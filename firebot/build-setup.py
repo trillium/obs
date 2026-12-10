@@ -105,8 +105,9 @@ def display_name(variable="$userDisplayName"):
 
 # (event id, active, alert name, kicker, accent, headline, detail). Sub, gift
 # and cheer events are built but inactive: the channel is not a Twitch
-# Affiliate yet, so Twitch never sends them. Flip them on in Firebot's
-# Events tab (or re-run install.py after changing `active` here) at Affiliate.
+# Affiliate yet, so Twitch never sends them. Switch them on in Firebot's
+# Events tab at Affiliate: install.py keeps the profile's `active` on later
+# imports, so changing it here only affects a first import.
 ALERTS = [
     ("follow", True, "follow", "NEW FOLLOWER", "#4cc9f0",
      display_name(), "Thanks for following!"),

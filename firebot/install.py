@@ -5,9 +5,9 @@
   python3 firebot/install.py --confirmed-offline --dry-run  # show, change nothing
 
 Safety, in order: refuses unless you pass --confirmed-offline (never import
-while live), refuses while Firebot runs, takes the shared stream-edit lock
-(mkdir ~/.local/state/stream-edits.lock; --lock-held if the caller already
-holds it), copies the whole profile to <data>/backups/ first, then merges.
+while live), takes the shared stream-edit lock (mkdir
+~/.local/state/stream-edits.lock; --lock-held if the caller already holds it),
+refuses while any Firebot runs, copies the whole profile to <data>/backups/ first, then merges.
 Merging is by id and idempotent: it replaces its own records, keeps yours,
 and never resets the rotation counter's value.
 
@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -149,19 +150,14 @@ def build_plan(profile, no_chat, home):
     return plan
 
 
-def firebot_running(data_dir):
-    """True if a Firebot process uses data_dir (the default dir when unset in argv)."""
-    out = subprocess.run(["ps", "-axo", "args="], capture_output=True, text=True).stdout
-    for line in out.splitlines():
-        if FIREBOT_BINARY not in line:
-            continue
-        flag = "--fbuser-data-directory="
-        used = line.split(flag, 1)[1].split(" --")[0].strip() if flag in line else None
-        if used is None and data_dir == DEFAULT_DATA:
-            return True
-        if used is not None and Path(used) == data_dir:
-            return True
-    return False
+def firebot_running(ps_output=None):
+    """True if any Firebot main process runs, whatever data directory it uses:
+    Firebot ignores --fbuser-data-directory when it is the first argument, so
+    the flag cannot be trusted to say which profile a process has open."""
+    if ps_output is None:
+        ps_output = subprocess.run(["ps", "-axo", "args="],
+                                   capture_output=True, text=True).stdout
+    return any(FIREBOT_BINARY in line for line in ps_output.splitlines())
 
 
 class StreamEditLock:
@@ -226,17 +222,21 @@ def main():
                                "is not live; never import while streaming")
         if not profile.is_dir():
             raise InstallError("no profile at %s" % profile)
-        if firebot_running(args.data_dir):
-            raise InstallError("Firebot is running; quit it first (it rewrites its "
-                               "files on exit)")
         home = str(Path.home())
-        plan = build_plan(profile, args.no_chat, home)
-        if args.dry_run:
-            for target, _ in plan:
-                print("would write", target)
-            print("would copy", HERE / "rowing-snapshot.py", "->", args.rowing_script_dest)
-            return 0
-        with StreamEditLock(args.lock_dir, args.lock_held):
+        # Lock first: the merge below is read-modify-write, so reading the
+        # profile before taking the lock would let another editor's change be
+        # overwritten by a stale merge.
+        lock = nullcontext() if args.dry_run else StreamEditLock(args.lock_dir, args.lock_held)
+        with lock:
+            if firebot_running():
+                raise InstallError("Firebot is running; quit it first (it rewrites its "
+                                   "files on exit)")
+            plan = build_plan(profile, args.no_chat, home)
+            if args.dry_run:
+                for target, _ in plan:
+                    print("would write", target)
+                print("would copy", HERE / "rowing-snapshot.py", "->", args.rowing_script_dest)
+                return 0
             backup = backup_profile(profile, args.data_dir)
             print("backup:", backup)
             for target, content in plan:

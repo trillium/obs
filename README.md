@@ -143,7 +143,10 @@ Firebot is open source (`crowbartools/Firebot`, cloned under
   effects, commands, counters… no overlays). The overlay page picks its
   instance from `?instance=<Name>` (`src/resources/overlay/js/main.js`).
 - Instances are plain strings: `profiles/Main/settings.json →
-  OverlayInstances: string[]`.
+  settings.overlayInstances: string[]`. Firebot 5.66.7 also tags effects such as
+  HTML with their instance only when `settings.useOverlayInstances` is `true`;
+  otherwise the instance's overlay page drops them (a top-level
+  `OverlayInstances` key is not read). `firebot/install.py` sets both.
 - Widgets are single records in `profiles/Main/overlay-widgets.json` keyed by
   id, shaped as `OverlayWidgetConfig`
   (`{id, name, type: "firebot:chat", active, position: {x,y,width,height},
