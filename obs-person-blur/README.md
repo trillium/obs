@@ -62,8 +62,8 @@ obs-person-blur/scripts/check.sh bench  /path/to/OBS.app   # OBS render time, 10
 obs-person-blur/scripts/check.sh live   /path/to/OBS.app   # moving source, settings changed mid-run, source drawn twice, filter removed
 ```
 
-Both run through `harness/pb-harness.c`, a headless libobs program using the OBS release's own
-libobs with the OpenGL renderer. `stills` needs `person-blur/scripts/fetch-assets.sh` first.
+All three run through `harness/pb-harness.c`, a headless libobs program using the OBS release's own
+libobs with the OpenGL renderer. All three need `person-blur/scripts/fetch-assets.sh` run first (the clip and the model).
 
 ## Limits
 

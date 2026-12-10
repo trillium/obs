@@ -49,11 +49,17 @@ bench)
   ;;
 live)
   clip="$assets/speaker-720p30.mp4"
+  failed=0
   for variant in "" "--set every_n_frames=2" "--set every_n_frames=2 --set mask_timing=1" "--items 2"; do
     echo "== live $variant"
+    # Under plain sh a pipe hides the harness's status, so keep the output and its status apart.
+    status=0
     # shellcheck disable=SC2086
-    harness live --input "$clip" --set debug_view=2 $variant | grep -E '^(captures|change|filter removed|live|FAIL)'
+    out=$(harness live --input "$clip" --set debug_view=2 $variant) || status=$?
+    printf '%s\n' "$out" | grep -E '^(captures|change|filter removed|live|FAIL)' || true
+    [ "$status" -eq 0 ] || failed=1
   done
+  exit "$failed"
   ;;
 *) echo "unknown mode $mode" >&2; exit 1 ;;
 esac

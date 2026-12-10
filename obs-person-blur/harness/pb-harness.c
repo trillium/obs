@@ -140,7 +140,13 @@ static uint8_t *snapshot(struct stats *st)
 	pthread_mutex_lock(&cap_lock);
 	seq = live_seq;
 	pthread_mutex_unlock(&cap_lock);
-	while (1) {
+	for (int waited = 0;; waited++) {
+		if (waited > 250) {
+			/* A stopped video thread must fail the check, not hang it. */
+			printf("FAIL: no new frame within 5 s\n");
+			fflush(stdout);
+			_exit(6);
+		}
 		usleep(20000);
 		pthread_mutex_lock(&cap_lock);
 		if (live_seq > seq + 2) {
@@ -239,7 +245,14 @@ static int live_run(obs_source_t *src, obs_source_t *filter)
 		       lag, st.gray_pct, st.white_pct, b.white_pct, d12);
 		free(f1);
 		free(f2);
-		if (gap > 100 || lag > 0) {
+		if (d12 < 0.05) {
+			printf("FAIL: the mask froze after the change\n");
+			bad = 1;
+		}
+		/* A new mask size compiles the model for that size once, which costs a few frames;
+		 * every other change must not be seen at all. */
+		int resize = !strcmp(changes[i].key, "long_side");
+		if (gap > (resize ? 200 : 100) || lag > (resize ? 2u : 0u)) {
 			printf("FAIL: the change stalled the video\n");
 			bad = 1;
 		}
