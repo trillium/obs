@@ -32,15 +32,28 @@ void pb_model_size(uint32_t frame_width, uint32_t frame_height, uint32_t long_si
  * truncated to err_len). */
 pb_handle *pb_create(const pb_config *config, const char *model_path, char *err, size_t err_len);
 
-/* Non-zero when the next pb_push_frame will run the model, so a caller can skip preparing a
- * frame that would be ignored. */
+/* Non-zero when the next frame runs the model and so needs a frame. When it is zero the
+ * caller skips preparing a frame and calls pb_skip_frame instead; every displayed frame
+ * must be counted by exactly one of pb_push_frame and pb_skip_frame. */
 int32_t pb_wants_frame(const pb_handle *handle);
 
 /* Pushes an RGBA frame of the model size (multiples of 16). Runs the model every Nth frame,
  * smooths the mask over time and blurs a copy for edge softening. Returns 0, or -1 with the
- * message in err. Calls must not overlap each other; they may overlap pb_read_mask. */
+ * message in err. The handle serializes pushes, skips and lever changes, so they may come from
+ * different threads; they may also overlap pb_read_mask. */
 int32_t pb_push_frame(pb_handle *handle, const uint8_t *rgba, uint32_t width, uint32_t height, char *err,
 		      size_t err_len);
+
+/* Counts a frame the model does not run on (pb_wants_frame was zero): smooths the last model
+ * output again, as the crate does on every frame, and refreshes the mask pair. Returns 0, or
+ * -1 with the message in err (also when this frame needed pb_push_frame). */
+int32_t pb_skip_frame(pb_handle *handle, char *err, size_t err_len);
+
+/* Changes the levers of a live handle without reloading the model. The change takes effect on
+ * the next frame and never waits for a running frame. A new long_side re-runs the model at the
+ * new size on the next pushed frame; a new temporal_alpha restarts the running mask. Returns
+ * 0, or -1 with the message in err when a lever is out of range. */
+int32_t pb_set_config(pb_handle *handle, const pb_config *config, char *err, size_t err_len);
 
 /* Copies the newest mask pair as interleaved floats, width * height * 2 values: the
  * smoothed mask, then the edge-softened mask (equal when softening is off). Returns 0, or -1

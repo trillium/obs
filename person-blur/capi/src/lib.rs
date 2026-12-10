@@ -50,6 +50,7 @@ struct Pipeline {
     smoother: MaskSmoother,
     latest: Option<Mask>,
     frame_index: u64,
+    alpha: f32,
     every_n: u64,
     softening: bool,
     edge_radius: u32,
@@ -57,6 +58,9 @@ struct Pipeline {
 
 pub struct PbHandle {
     pipeline: Mutex<Pipeline>,
+    // Levers set from another thread wait here and apply at the start of the next frame, so
+    // pb_set_config never waits for a model run.
+    pending: Mutex<Option<PbConfig>>,
     // Mirrors `frame_index % every_n == 0 || latest.is_none()` so pb_wants_frame never waits
     // on the pipeline lock, which is held for the whole model run.
     wants: std::sync::atomic::AtomicBool,
@@ -76,13 +80,7 @@ fn write_err(err: *mut c_char, len: usize, msg: &str) {
 }
 
 fn create(config: &PbConfig, model_path: &Path) -> Result<PbHandle> {
-    let mut c = Config::default();
-    c.segmentation.long_side = config.long_side;
-    c.segmentation.every_n_frames = config.every_n_frames;
-    c.segmentation.temporal_alpha = config.temporal_alpha;
-    c.edge.softening = config.edge_softening != 0;
-    c.edge.radius = config.edge_radius;
-    c.validate()?;
+    let c = to_config(config)?;
     let segmenter = SelfieSegmenter::load(model_path)?;
     Ok(PbHandle {
         pipeline: Mutex::new(Pipeline {
@@ -90,10 +88,12 @@ fn create(config: &PbConfig, model_path: &Path) -> Result<PbHandle> {
             smoother: MaskSmoother::new(c.segmentation.temporal_alpha),
             latest: None,
             frame_index: 0,
+            alpha: c.segmentation.temporal_alpha,
             every_n: c.segmentation.every_n_frames as u64,
             softening: c.edge.softening,
             edge_radius: c.edge.radius,
         }),
+        pending: Mutex::new(None),
         wants: true.into(),
         output: Mutex::new(Output { mask: None }),
     })
@@ -126,35 +126,80 @@ pub unsafe extern "C" fn pb_wants_frame(handle: *const PbHandle) -> i32 {
     (*handle).wants.load(std::sync::atomic::Ordering::Relaxed) as i32
 }
 
-fn push(h: &PbHandle, rgba: &[u8], width: usize, height: usize) -> Result<()> {
-    ensure!(width % 16 == 0 && height % 16 == 0 && width > 0 && height > 0, "frame {width}x{height} is not a model size");
-    ensure!(rgba.len() == width * height * 4, "frame has the wrong size");
-    let mut p = h.pipeline.lock().unwrap_or_else(|e| e.into_inner());
-    let segment_now = p.latest.is_none()
-        || p.frame_index % p.every_n == 0
-        || p.latest.as_ref().is_some_and(|m| (m.width, m.height) != (width, height));
-    if segment_now {
-        let plane = width * height;
-        let mut rgb = vec![0.0f32; plane * 3];
-        for (i, px) in rgba.chunks_exact(4).enumerate() {
-            rgb[i] = px[0] as f32 / 255.0;
-            rgb[plane + i] = px[1] as f32 / 255.0;
-            rgb[2 * plane + i] = px[2] as f32 / 255.0;
-        }
-        p.latest = Some(p.segmenter.segment(&rgb, width, height)?);
+fn to_config(config: &PbConfig) -> Result<Config> {
+    let mut c = Config::default();
+    c.segmentation.long_side = config.long_side;
+    c.segmentation.every_n_frames = config.every_n_frames;
+    c.segmentation.temporal_alpha = config.temporal_alpha;
+    c.edge.softening = config.edge_softening != 0;
+    c.edge.radius = config.edge_radius;
+    c.validate()?;
+    Ok(c)
+}
+
+/// Applies a lever change that arrived since the last frame. A new smoothing weight restarts
+/// the running mask; the other levers keep it. A new mask size needs no reset: the next
+/// frame has the new size, which re-runs the model and replaces the running mask.
+fn apply_pending(h: &PbHandle, p: &mut Pipeline) {
+    let Some(new) = h.pending.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    let Ok(c) = to_config(&new) else { return };
+    if c.segmentation.temporal_alpha != p.alpha {
+        p.smoother = MaskSmoother::new(c.segmentation.temporal_alpha);
+        p.alpha = c.segmentation.temporal_alpha;
     }
-    let latest = p.latest.clone();
-    let smoothed = match latest {
-        Some(l) => p.smoother.update(&l).clone(),
-        None => bail!("no mask"),
-    };
+    p.every_n = c.segmentation.every_n_frames as u64;
+    p.softening = c.edge.softening;
+    p.edge_radius = c.edge.radius;
+}
+
+/// One frame of the pipeline. With `rgba` the model may run; without it (a frame the caller
+/// skipped because pb_wants_frame was false) the last model output is smoothed again, which
+/// the crate does on every frame.
+fn advance(h: &PbHandle, rgba: Option<(&[u8], usize, usize)>) -> Result<()> {
+    let mut p = h.pipeline.lock().unwrap_or_else(|e| e.into_inner());
+    apply_pending(h, &mut p);
+    if let Some((rgba, width, height)) = rgba {
+        ensure!(width % 16 == 0 && height % 16 == 0 && width > 0 && height > 0, "frame {width}x{height} is not a model size");
+        ensure!(rgba.len() == width * height * 4, "frame has the wrong size");
+        let segment_now = p.latest.is_none()
+            || p.frame_index % p.every_n == 0
+            || p.latest.as_ref().is_some_and(|m| (m.width, m.height) != (width, height));
+        if segment_now {
+            let plane = width * height;
+            let mut rgb = vec![0.0f32; plane * 3];
+            for (i, px) in rgba.chunks_exact(4).enumerate() {
+                rgb[i] = px[0] as f32 / 255.0;
+                rgb[plane + i] = px[1] as f32 / 255.0;
+                rgb[2 * plane + i] = px[2] as f32 / 255.0;
+            }
+            p.latest = Some(p.segmenter.segment(&rgb, width, height)?);
+        }
+    } else if p.latest.is_none() || p.frame_index % p.every_n == 0 {
+        bail!("this frame runs the model and needs a frame");
+    }
+    let latest = p.latest.clone().expect("segmented or earlier");
+    let smoothed = p.smoother.update(&latest).clone();
     let soft = if p.softening { blur_mask(&smoothed, p.edge_radius) } else { smoothed.clone() };
     p.frame_index += 1;
-    let next_segments = p.frame_index % p.every_n == 0;
-    h.wants.store(next_segments, std::sync::atomic::Ordering::Relaxed);
+    h.wants.store(p.frame_index % p.every_n == 0, std::sync::atomic::Ordering::Relaxed);
     drop(p);
     h.output.lock().unwrap_or_else(|e| e.into_inner()).mask = Some((smoothed, soft));
     Ok(())
+}
+
+fn guarded(handle: &PbHandle, err: *mut c_char, err_len: usize, f: impl FnOnce() -> Result<()>) -> i32 {
+    let _ = handle;
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => {
+            write_err(err, err_len, &format!("{e:#}"));
+            -1
+        }
+        Err(_) => {
+            write_err(err, err_len, "person-blur panicked");
+            -1
+        }
+    }
 }
 
 /// Safety: `handle` came from pb_create; `rgba` has width * height * 4 bytes.
@@ -163,17 +208,28 @@ pub unsafe extern "C" fn pb_push_frame(handle: *mut PbHandle, rgba: *const u8, w
     let (w, h) = (width as usize, height as usize);
     let frame = std::slice::from_raw_parts(rgba, w * h * 4);
     let handle = &*handle;
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| push(handle, frame, w, h))) {
-        Ok(Ok(())) => 0,
-        Ok(Err(e)) => {
-            write_err(err, err_len, &format!("{e:#}"));
-            -1
-        }
-        Err(_) => {
-            write_err(err, err_len, "person-blur panicked while running the model");
-            -1
-        }
-    }
+    guarded(handle, err, err_len, || advance(handle, Some((frame, w, h))))
+}
+
+/// Safety: `handle` came from pb_create.
+#[no_mangle]
+pub unsafe extern "C" fn pb_skip_frame(handle: *mut PbHandle, err: *mut c_char, err_len: usize) -> i32 {
+    let handle = &*handle;
+    guarded(handle, err, err_len, || advance(handle, None))
+}
+
+/// Safety: `handle` came from pb_create; `err` has `err_len` bytes or is null.
+#[no_mangle]
+pub unsafe extern "C" fn pb_set_config(handle: *mut PbHandle, config: *const PbConfig, err: *mut c_char, err_len: usize) -> i32 {
+    let handle = &*handle;
+    let config = *config;
+    guarded(handle, err, err_len, || {
+        to_config(&config)?;
+        *handle.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(config);
+        // A new mask size needs the model on the next frame whichever tick it falls on.
+        handle.wants.store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    })
 }
 
 /// Safety: `handle` came from pb_create; `out` has `len` floats; the size pointers are valid.

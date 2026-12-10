@@ -161,3 +161,71 @@ fn a_frame_that_is_not_a_model_size_is_refused_with_a_message() {
     assert_eq!(unsafe { pb_read_mask(handle, out.as_mut_ptr(), out.len(), &mut w, &mut h) }, -1);
     unsafe { pb_destroy(handle) };
 }
+
+// Review of the first version: with every_n_frames above 1 the filter's skipped frames never
+// reached the handle, so the mask froze after the first frame. A caller that follows the header
+// (push when wanted, skip when not) must see the model run on every nth frame and the smoothed
+// mask keep moving in between.
+#[test]
+#[ignore = "needs assets from scripts/fetch-assets.sh"]
+fn a_caller_that_skips_unwanted_frames_keeps_the_mask_updating_every_nth_frame() {
+    let (_, rgba) = clip_frame_at_model_size();
+    let mut cfg = pb_default_config();
+    cfg.every_n_frames = 3;
+    cfg.temporal_alpha = 0.5;
+    let (handle, msg) = create(cfg, &asset("selfie_segmentation_landscape.onnx"));
+    assert!(!handle.is_null(), "{msg}");
+    let mut err = [0 as c_char; 64];
+    let blank = vec![0u8; rgba.len()];
+    let mut model_runs = 0;
+    let mut masks = Vec::new();
+    for i in 0..7 {
+        // The model runs on frames 0, 3 and 6; frame 0 is a blank frame, the rest the speaker,
+        // so the smoothed mask keeps moving toward the person on skipped frames too.
+        let frame = if i == 0 { &blank } else { &rgba };
+        if unsafe { pb_wants_frame(handle) } != 0 {
+            model_runs += 1;
+            assert_eq!(unsafe { pb_push_frame(handle, frame.as_ptr(), 256, 144, err.as_mut_ptr(), err.len()) }, 0);
+        } else {
+            assert_eq!(unsafe { pb_skip_frame(handle, err.as_mut_ptr(), err.len()) }, 0);
+        }
+        masks.push(read(handle, 256, 144));
+    }
+    assert_eq!(model_runs, 3);
+    // Frame 3 runs the model on the speaker; smoothing then keeps converging on the skipped frames
+    // 4 and 5, so the mask must not freeze after the first model frame.
+    assert_ne!(masks[2], masks[3], "the model's new frame did not reach the mask");
+    assert_ne!(masks[3], masks[4], "the mask froze on a skipped frame");
+    unsafe { pb_destroy(handle) };
+}
+
+#[test]
+#[ignore = "needs assets from scripts/fetch-assets.sh"]
+fn a_skip_before_any_frame_is_refused_and_levers_change_in_place() {
+    let (_, rgba) = clip_frame_at_model_size();
+    let (handle, msg) = create(pb_default_config(), &asset("selfie_segmentation_landscape.onnx"));
+    assert!(!handle.is_null(), "{msg}");
+    let mut err = [0 as c_char; 128];
+    assert_eq!(unsafe { pb_skip_frame(handle, err.as_mut_ptr(), err.len()) }, -1);
+    assert_eq!(unsafe { pb_push_frame(handle, rgba.as_ptr(), 256, 144, err.as_mut_ptr(), err.len()) }, 0);
+
+    // A new long side applies on the next frame, at the new model size, on the same handle.
+    let mut cfg = pb_default_config();
+    cfg.long_side = 128;
+    assert_eq!(unsafe { pb_set_config(handle, &cfg, err.as_mut_ptr(), err.len()) }, 0);
+    let (_, small) = {
+        let f = Decoder::open(&asset("speaker-720p30.mp4")).unwrap().next_frame().unwrap().unwrap();
+        let (w, h) = segmentation_size(f.width, f.height, 128);
+        assert_eq!((w, h), (128, 80));
+        (0, vec![128u8; w * h * 4])
+    };
+    assert_eq!(unsafe { pb_push_frame(handle, small.as_ptr(), 128, 80, err.as_mut_ptr(), err.len()) }, 0);
+    let _ = read(handle, 128, 80);
+
+    // An invalid lever is refused with a message and leaves the handle working.
+    cfg.long_side = 100;
+    assert_eq!(unsafe { pb_set_config(handle, &cfg, err.as_mut_ptr(), err.len()) }, -1);
+    let msg = unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy().into_owned();
+    assert!(msg.contains("multiple of 16"), "message: {msg}");
+    unsafe { pb_destroy(handle) };
+}

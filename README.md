@@ -10,6 +10,8 @@ obs/
 ├── PRE-STREAM.md       # Pre-stream checklist (grow over time)
 ├── scripts/            # Local CLI tools (imessage toggle, etc.)
 ├── obs-listener/       # OBS WebSocket listener (Next.js app)
+├── obs-person-blur/    # Person Blur OBS filter plugin (C, CMake) and its bundle script
+├── person-blur/        # Rust person-blur crate and the C API the plugin links
 ├── overlays/           # HTML overlays (starting-soon, be-right-back)
 ├── profiles/           # OBS profiles
 ├── scenes/             # OBS scene collections
@@ -17,6 +19,10 @@ obs/
 ```
 
 ## Tools
+
+### `obs-person-blur` — Person Blur filter for OBS
+
+Keeps the speaker sharp and blurs the rest of a webcam source. `obs-person-blur/scripts/build-bundle.sh` builds an ad-hoc signed `person-blur.plugin` for OBS 32 on Apple silicon. See [obs-person-blur/README.md](obs-person-blur/README.md).
 
 ### `imessage` — Toggle iMessage for Streaming
 

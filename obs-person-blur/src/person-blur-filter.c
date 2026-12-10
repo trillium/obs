@@ -48,9 +48,8 @@ struct filter {
 
 	/* Settings read by the render thread; written by update under settings_lock. */
 	pthread_mutex_t settings_lock;
-	int timing, debug, scale, kernel, radius, passes, edge_softening;
+	int timing, debug, scale, kernel, radius, passes, edge_softening, long_side;
 	float person_step;
-	pb_config pb_cfg;
 
 	gs_effect_t *downscale_fx, *blur_fx, *composite_fx;
 	gs_texrender_t *frame_rt, *small_rt, *blur_a, *blur_b;
@@ -58,12 +57,16 @@ struct filter {
 	gs_texture_t *mask_tex;
 	uint32_t mask_w, mask_h;
 	float *mask_buf;
-	size_t mask_buf_len;
 	uint8_t *small_buf;
 	size_t small_buf_len;
 
-	/* pb is replaced only with the worker stopped and pb_lock held. */
-	pthread_mutex_t pb_lock;
+	/* One render per video frame: a source drawn twice in a frame (studio mode, multiview,
+	 * a projector) redraws only the composite from these. */
+	bool rendered;
+	gs_texture_t *cached_blur;
+	uint32_t cached_w, cached_h;
+
+	/* The handle lives from create to destroy; levers change in place with pb_set_config. */
 	pb_handle *pb;
 	bool model_failed;
 
@@ -71,11 +74,13 @@ struct filter {
 	bool worker_running;
 	pthread_mutex_t worker_lock;
 	pthread_cond_t worker_cond;
-	bool worker_stop, worker_has_job;
+	bool worker_stop, worker_has_job, job_skip;
 	uint8_t *job_buf;
 	uint32_t job_w, job_h;
 	size_t job_cap;
 };
+
+#define MASK_MAX_LONG_SIDE 512
 
 static const char *filter_name(void *unused)
 {
@@ -103,9 +108,15 @@ static void set_defaults(obs_data_t *s)
 
 static obs_properties_t *get_properties(void *data)
 {
-	UNUSED_PARAMETER(data);
+	struct filter *f = data;
 	obs_properties_t *p = obs_properties_create();
 	obs_property_t *l;
+
+	if (f && f->model_failed) {
+		obs_property_t *w = obs_properties_add_text(p, "model_missing", obs_module_text("PersonBlur.ModelMissing"),
+							    OBS_TEXT_INFO);
+		obs_property_text_set_info_type(w, OBS_TEXT_INFO_WARNING);
+	}
 
 	l = obs_properties_add_list(p, S_TIMING, obs_module_text("PersonBlur.MaskTiming"), OBS_COMBO_TYPE_LIST,
 				    OBS_COMBO_FORMAT_INT);
@@ -157,7 +168,9 @@ static void *worker_main(void *data)
 		if (f->worker_stop)
 			break;
 		pthread_mutex_unlock(&f->worker_lock);
-		if (pb_push_frame(f->pb, f->job_buf, f->job_w, f->job_h, err, sizeof(err)) != 0)
+		int rc = f->job_skip ? pb_skip_frame(f->pb, err, sizeof(err))
+				     : pb_push_frame(f->pb, f->job_buf, f->job_w, f->job_h, err, sizeof(err));
+		if (rc != 0)
 			blog(LOG_WARNING, "[person-blur] mask failed: %s", err);
 		pthread_mutex_lock(&f->worker_lock);
 		f->worker_has_job = false;
@@ -176,33 +189,31 @@ static void worker_stop(struct filter *f)
 	pthread_mutex_unlock(&f->worker_lock);
 	pthread_join(f->worker, NULL);
 	f->worker_running = false;
-	f->worker_has_job = false;
 }
 
-static void worker_start(struct filter *f)
+static pb_config read_pb_config(obs_data_t *s)
 {
-	f->worker_stop = false;
-	f->worker_has_job = false;
-	f->worker_running = pthread_create(&f->worker, NULL, worker_main, f) == 0;
-}
-
-static bool pipeline_changed(const pb_config *a, const pb_config *b)
-{
-	return a->long_side != b->long_side || a->every_n_frames != b->every_n_frames ||
-	       a->temporal_alpha != b->temporal_alpha || a->edge_softening != b->edge_softening ||
-	       a->edge_radius != b->edge_radius;
-}
-
-static void filter_update(void *data, obs_data_t *s)
-{
-	struct filter *f = data;
+	/* OBS's int slider hands over every integer while it is dragged; the model needs a
+	 * multiple of 16 and at least 32. */
+	int64_t side = (obs_data_get_int(s, S_LONG_SIDE) + 8) / 16 * 16;
+	if (side < 32)
+		side = 32;
+	if (side > MASK_MAX_LONG_SIDE)
+		side = MASK_MAX_LONG_SIDE;
 	pb_config cfg = {
-		.long_side = (uint32_t)obs_data_get_int(s, S_LONG_SIDE),
+		.long_side = (uint32_t)side,
 		.every_n_frames = (uint32_t)obs_data_get_int(s, S_EVERY_N),
 		.temporal_alpha = (float)obs_data_get_double(s, S_ALPHA),
 		.edge_softening = obs_data_get_bool(s, S_SOFTENING),
 		.edge_radius = (uint32_t)obs_data_get_int(s, S_EDGE_RADIUS),
 	};
+	return cfg;
+}
+
+static void filter_update(void *data, obs_data_t *s)
+{
+	struct filter *f = data;
+	pb_config cfg = read_pb_config(s);
 
 	pthread_mutex_lock(&f->settings_lock);
 	f->timing = (int)obs_data_get_int(s, S_TIMING);
@@ -213,32 +224,14 @@ static void filter_update(void *data, obs_data_t *s)
 	f->passes = (int)obs_data_get_int(s, S_PASSES);
 	f->person_step = (float)obs_data_get_double(s, S_STEP);
 	f->edge_softening = cfg.edge_softening;
+	f->long_side = (int)cfg.long_side;
 	pthread_mutex_unlock(&f->settings_lock);
 
-	if (f->pb && !pipeline_changed(&cfg, &f->pb_cfg))
-		return;
-
-	/* Load the new model before stopping anything, so the old mask keeps drawing meanwhile. */
-	char err[512] = "";
-	char *path = model_path();
-	pb_handle *fresh = path ? pb_create(&cfg, path, err, sizeof(err)) : NULL;
-	if (!fresh)
-		blog(LOG_ERROR, "[person-blur] cannot start the mask pipeline: %s", path ? err : "model file not found");
-	if (fresh)
-		blog(LOG_INFO, "[person-blur] mask pipeline ready, model %s, mask long side %u", path, cfg.long_side);
-	bfree(path);
-
-	worker_stop(f);
-	pthread_mutex_lock(&f->pb_lock);
-	pb_handle *old = f->pb;
-	f->pb = fresh;
-	f->pb_cfg = cfg;
-	f->model_failed = fresh == NULL;
-	pthread_mutex_unlock(&f->pb_lock);
-	if (old)
-		pb_destroy(old);
-	if (fresh)
-		worker_start(f);
+	/* Update runs on the graphics thread: the levers go to the live handle, which applies them
+	 * on its next frame without reloading the model or waiting for a running frame. */
+	char err[256];
+	if (f->pb && pb_set_config(f->pb, &cfg, err, sizeof(err)) != 0)
+		blog(LOG_WARNING, "[person-blur] setting refused: %s", err);
 }
 
 static void *filter_create(obs_data_t *settings, obs_source_t *source)
@@ -246,9 +239,9 @@ static void *filter_create(obs_data_t *settings, obs_source_t *source)
 	struct filter *f = bzalloc(sizeof(*f));
 	f->context = source;
 	pthread_mutex_init(&f->settings_lock, NULL);
-	pthread_mutex_init(&f->pb_lock, NULL);
 	pthread_mutex_init(&f->worker_lock, NULL);
 	pthread_cond_init(&f->worker_cond, NULL);
+	f->mask_buf = bmalloc((size_t)MASK_MAX_LONG_SIDE * MASK_MAX_LONG_SIDE * 2 * sizeof(float));
 
 	obs_enter_graphics();
 	const char *names[3] = {"effects/downscale.effect", "effects/blur.effect", "effects/composite.effect"};
@@ -267,6 +260,21 @@ static void *filter_create(obs_data_t *settings, obs_source_t *source)
 	f->blur_a = gs_texrender_create(GS_RGBA16F, GS_ZS_NONE);
 	f->blur_b = gs_texrender_create(GS_RGBA16F, GS_ZS_NONE);
 	obs_leave_graphics();
+
+	pb_config cfg = read_pb_config(settings);
+	char err[512] = "";
+	char *path = model_path();
+	f->pb = path ? pb_create(&cfg, path, err, sizeof(err)) : NULL;
+	if (f->pb)
+		blog(LOG_INFO, "[person-blur] mask pipeline ready, model %s", path);
+	else
+		blog(LOG_ERROR, "[person-blur] cannot start the mask pipeline: %s", path ? err : "model file not found");
+	bfree(path);
+	f->model_failed = f->pb == NULL;
+	if (f->pb) {
+		f->worker_stop = false;
+		f->worker_running = pthread_create(&f->worker, NULL, worker_main, f) == 0;
+	}
 
 	filter_update(f, settings);
 	return f;
@@ -293,10 +301,16 @@ static void filter_destroy(void *data)
 	bfree(f->small_buf);
 	bfree(f->job_buf);
 	pthread_mutex_destroy(&f->settings_lock);
-	pthread_mutex_destroy(&f->pb_lock);
 	pthread_mutex_destroy(&f->worker_lock);
 	pthread_cond_destroy(&f->worker_cond);
 	bfree(f);
+}
+
+static void filter_tick(void *data, float seconds)
+{
+	UNUSED_PARAMETER(seconds);
+	struct filter *f = data;
+	f->rendered = false;
 }
 
 static void set_float2(gs_effect_t *fx, const char *name, float x, float y)
@@ -362,6 +376,39 @@ static bool render_target_to(struct filter *f, uint32_t w, uint32_t h)
 	return true;
 }
 
+/* Hands the worker a frame, or a skip, unless it is still busy: that frame is then not counted. */
+static void queue_job(struct filter *f, bool skip, const uint8_t *frame, size_t bytes, uint32_t w, uint32_t h)
+{
+	pthread_mutex_lock(&f->worker_lock);
+	if (f->worker_running && !f->worker_has_job) {
+		if (!skip) {
+			if (f->job_cap < bytes) {
+				f->job_buf = brealloc(f->job_buf, bytes);
+				f->job_cap = bytes;
+			}
+			memcpy(f->job_buf, frame, bytes);
+			f->job_w = w;
+			f->job_h = h;
+		}
+		f->job_skip = skip;
+		f->worker_has_job = true;
+		pthread_cond_signal(&f->worker_cond);
+	}
+	pthread_mutex_unlock(&f->worker_lock);
+}
+
+/* Counts a frame the model does not run on, here or on the worker. */
+static void skip_model(struct filter *f, int timing)
+{
+	char err[256];
+	if (timing == TIMING_SAME_FRAME) {
+		if (pb_skip_frame(f->pb, err, sizeof(err)) != 0)
+			blog(LOG_WARNING, "[person-blur] mask failed: %s", err);
+		return;
+	}
+	queue_job(f, true, NULL, 0, 0, 0);
+}
+
 /* Reads the small texture back and gives the model its frame: on this thread, or to the worker. */
 static void feed_model(struct filter *f, int timing, gs_texture_t *small, uint32_t mw, uint32_t mh)
 {
@@ -389,32 +436,13 @@ static void feed_model(struct filter *f, int timing, gs_texture_t *small, uint32
 			blog(LOG_WARNING, "[person-blur] mask failed: %s", err);
 		return;
 	}
-	/* Previous-frame timing: a frame arriving while the worker is busy is dropped. */
-	pthread_mutex_lock(&f->worker_lock);
-	if (f->worker_running && !f->worker_has_job) {
-		if (f->job_cap < need) {
-			f->job_buf = brealloc(f->job_buf, need);
-			f->job_cap = need;
-		}
-		memcpy(f->job_buf, f->small_buf, need);
-		f->job_w = mw;
-		f->job_h = mh;
-		f->worker_has_job = true;
-		pthread_cond_signal(&f->worker_cond);
-	}
-	pthread_mutex_unlock(&f->worker_lock);
+	queue_job(f, false, f->small_buf, need, mw, mh);
 }
 
 static bool upload_mask(struct filter *f)
 {
-	/* A mask is at most long_side x long_side values twice over. */
-	size_t cap = (size_t)f->pb_cfg.long_side * f->pb_cfg.long_side * 2;
-	if (f->mask_buf_len < cap) {
-		f->mask_buf = brealloc(f->mask_buf, cap * sizeof(float));
-		f->mask_buf_len = cap;
-	}
 	uint32_t w = 0, h = 0;
-	if (pb_read_mask(f->pb, f->mask_buf, f->mask_buf_len, &w, &h) != 0)
+	if (pb_read_mask(f->pb, f->mask_buf, (size_t)MASK_MAX_LONG_SIDE * MASK_MAX_LONG_SIDE * 2, &w, &h) != 0)
 		return false;
 	if (!f->mask_tex || w != f->mask_w || h != f->mask_h) {
 		gs_texture_destroy(f->mask_tex);
@@ -485,13 +513,11 @@ static void filter_render(void *data, gs_effect_t *unused)
 
 	pthread_mutex_lock(&f->settings_lock);
 	int timing = f->timing, debug = f->debug, scale = f->scale, kernel = f->kernel, radius = f->radius;
-	int passes = f->passes, softening = f->edge_softening;
+	int passes = f->passes, softening = f->edge_softening, long_side = f->long_side;
 	float person_step = f->person_step;
 	pthread_mutex_unlock(&f->settings_lock);
 
-	pthread_mutex_lock(&f->pb_lock);
 	if (!f->pb) {
-		pthread_mutex_unlock(&f->pb_lock);
 		obs_source_skip_video_filter(f->context);
 		return;
 	}
@@ -501,15 +527,20 @@ static void filter_render(void *data, gs_effect_t *unused)
 	gs_blend_state_push();
 	gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
 
-	bool ok = render_target_to(f, w, h);
+	/* A second draw in the same video frame reuses the first draw's frame, mask and blur. */
+	bool repeat = f->rendered && f->cached_blur && f->cached_w == w && f->cached_h == h;
+	bool ok = repeat || render_target_to(f, w, h);
 	gs_texture_t *frame = ok ? gs_texrender_get_texture(f->frame_rt) : NULL;
-	gs_texture_t *blur_out = NULL;
-	bool have_mask = false;
+	gs_texture_t *blur_out = repeat ? f->cached_blur : NULL;
+	bool have_mask = repeat;
 
-	if (frame) {
+	if (frame && !repeat) {
 		uint32_t mw, mh;
-		pb_model_size(w, h, f->pb_cfg.long_side, &mw, &mh);
-		if (pb_wants_frame(f->pb)) {
+		pb_model_size(w, h, (uint32_t)long_side, &mw, &mh);
+		if (!pb_wants_frame(f->pb)) {
+			/* The model skips this frame: it still counts toward every_n_frames. */
+			skip_model(f, timing);
+		} else {
 			set_tex(f->downscale_fx, "image", frame);
 			gs_eparam_t *sp = gs_effect_get_param_by_name(f->downscale_fx, "src_size");
 			gs_eparam_t *dp = gs_effect_get_param_by_name(f->downscale_fx, "dst_size");
@@ -523,7 +554,7 @@ static void filter_render(void *data, gs_effect_t *unused)
 		have_mask = upload_mask(f);
 	}
 
-	if (frame && have_mask) {
+	if (frame && have_mask && !repeat) {
 		uint32_t bw = (w + scale - 1) / scale, bh = (h + scale - 1) / scale;
 		float weight_mul, exp_scale;
 		blur_weights(kernel, radius, &weight_mul, &exp_scale);
@@ -537,6 +568,10 @@ static void filter_render(void *data, gs_effect_t *unused)
 			b = a ? blur_pass(f, &bp, "Accum", a, 0.0f, 1.0f, f->blur_b, bw, bh) : NULL;
 		}
 		blur_out = b;
+		f->cached_blur = b;
+		f->cached_w = w;
+		f->cached_h = h;
+		f->rendered = b != NULL;
 	}
 
 	gs_blend_state_pop();
@@ -561,7 +596,6 @@ static void filter_render(void *data, gs_effect_t *unused)
 			gs_draw_sprite(frame, 0, w, h);
 	}
 	gs_enable_framebuffer_srgb(prev_srgb);
-	pthread_mutex_unlock(&f->pb_lock);
 
 	if (!frame)
 		obs_source_skip_video_filter(f->context);
@@ -589,6 +623,7 @@ static struct obs_source_info person_blur_filter = {
 	.update = filter_update,
 	.get_defaults = set_defaults,
 	.get_properties = get_properties,
+	.video_tick = filter_tick,
 	.video_render = filter_render,
 	.get_width = filter_get_width,
 	.get_height = filter_get_height,
