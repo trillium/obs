@@ -35,7 +35,7 @@ end
 -- 1 = fully zoomed). `base` is the item's unzoomed canvas rectangle and `full`
 -- the source rectangle it shows. The source region and the canvas rectangle
 -- are blended together, so t = 0 reproduces `base` exactly and t = 1 fills
--- `box` exactly, with the rendered rectangle never leaving either.
+-- `box` exactly, with the rendered rectangle never leaving the rectangle that bounds both.
 function M.transform(src_w, src_h, full, base, box, zoom, u, v, t)
   local target = M.target_region(full, box, zoom, u, v)
   local rx = lerp(full.x, target.x, t)

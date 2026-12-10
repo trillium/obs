@@ -34,10 +34,17 @@ void CFRelease(void *cf);
 local CG = ffi.load("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
 local CF = ffi.load("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
 local CF_UTF8 = 0x08000100
+-- CGDisplayCreateUUIDFromDisplayID is exported by ColorSync, not CoreGraphics.
+-- Optional: without it the main display is used.
+local CS_OK, CS = pcall(ffi.load,
+  "/System/Library/Frameworks/ApplicationServices.framework/Frameworks/ColorSync.framework/ColorSync")
 
 -- Settings (see script_properties).
 local cfg = {
-  sources = "Display Capture (NO PII MASK),Screen Pixel Pipe",
+  -- Names are separated by "|" because scene names contain commas.
+  sources = "Display Capture (NO PII MASK)|Screen Pixel Pipe",
+  scenes = "[1080p] Screen + Side|[1080p] Screen + Side (Private)|[1080p] Screen + Side (Muted)|" ..
+    "[1080p] Screen + Side (Private, No Cam)",
   zoom = 2.0,
   box_x = 0, box_y = 0, box_w = 1440, box_h = 810,
   follow = 0.18,
@@ -57,7 +64,8 @@ local vec = obs.vec2()
 local crop_tmp = obs.obs_sceneitem_crop()
 
 local function display_uuid_string(id)
-  local uuid = CG.CGDisplayCreateUUIDFromDisplayID(id)
+  if not CS_OK then return nil end
+  local uuid = CS.CGDisplayCreateUUIDFromDisplayID(id)
   if uuid == nil then return nil end
   local str = CF.CFUUIDCreateString(nil, uuid)
   local out
@@ -103,12 +111,70 @@ local function cursor_fraction(display)
   return (p.x - b.origin.x) / b.size.x, (p.y - b.origin.y) / b.size.y
 end
 
-local function source_names()
+local function name_set(list)
   local set = {}
-  for name in string.gmatch(cfg.sources, "[^,]+") do
+  for name in string.gmatch(list, "[^|]+") do
     set[(name:gsub("^%s+", ""):gsub("%s+$", ""))] = true
   end
   return set
+end
+
+-- OBS saves the collection before it shuts scripts down, so a zoom left on at
+-- quit would be written out as the item's real transform. While zoomed the
+-- unzoomed transform is therefore kept in the item's private settings, which
+-- are saved with it, and put back on the next load.
+local BASE_KEYS = { "crop_left", "crop_top", "crop_right", "crop_bottom", "pos_x", "pos_y", "scale_x", "scale_y" }
+
+local function write_base(item, it)
+  local data = obs.obs_sceneitem_get_private_settings(item)
+  obs.obs_data_set_bool(data, "zoom_active", true)
+  obs.obs_data_set_int(data, "zoom_crop_left", it.crop.left)
+  obs.obs_data_set_int(data, "zoom_crop_top", it.crop.top)
+  obs.obs_data_set_int(data, "zoom_crop_right", it.crop.right)
+  obs.obs_data_set_int(data, "zoom_crop_bottom", it.crop.bottom)
+  obs.obs_data_set_double(data, "zoom_pos_x", it.pos.x)
+  obs.obs_data_set_double(data, "zoom_pos_y", it.pos.y)
+  obs.obs_data_set_double(data, "zoom_scale_x", it.scale.x)
+  obs.obs_data_set_double(data, "zoom_scale_y", it.scale.y)
+  obs.obs_data_release(data)
+end
+
+local function clear_base(item)
+  local data = obs.obs_sceneitem_get_private_settings(item)
+  obs.obs_data_erase(data, "zoom_active")
+  for _, k in ipairs(BASE_KEYS) do obs.obs_data_erase(data, "zoom_" .. k) end
+  obs.obs_data_release(data)
+end
+
+local function put_transform(item, crop, pos, scale)
+  crop_tmp.left, crop_tmp.top, crop_tmp.right, crop_tmp.bottom = crop.left, crop.top, crop.right, crop.bottom
+  obs.obs_sceneitem_set_crop(item, crop_tmp)
+  vec.x, vec.y = scale.x, scale.y
+  obs.obs_sceneitem_set_scale(item, vec)
+  vec.x, vec.y = pos.x, pos.y
+  obs.obs_sceneitem_set_pos(item, vec)
+end
+
+-- Undo a zoom a previous session saved into the collection.
+local function sweep_saved_zoom()
+  local scenes = obs.obs_frontend_get_scenes()
+  for _, scene_source in ipairs(scenes or {}) do
+    local list = obs.obs_scene_enum_items(obs.obs_scene_from_source(scene_source))
+    for _, item in ipairs(list or {}) do
+      local data = obs.obs_sceneitem_get_private_settings(item)
+      if obs.obs_data_get_bool(data, "zoom_active") then
+        local function int(k) return obs.obs_data_get_int(data, "zoom_" .. k) end
+        local function num(k) return obs.obs_data_get_double(data, "zoom_" .. k) end
+        put_transform(item,
+          { left = int("crop_left"), top = int("crop_top"), right = int("crop_right"), bottom = int("crop_bottom") },
+          { x = num("pos_x"), y = num("pos_y") }, { x = num("scale_x"), y = num("scale_y") })
+        clear_base(item)
+      end
+      obs.obs_data_release(data)
+    end
+    obs.sceneitem_list_release(list)
+  end
+  obs.source_list_release(scenes)
 end
 
 local function release_items()
@@ -118,13 +184,8 @@ end
 
 local function restore_items()
   for _, it in ipairs(state.items) do
-    crop_tmp.left, crop_tmp.top = it.crop.left, it.crop.top
-    crop_tmp.right, crop_tmp.bottom = it.crop.right, it.crop.bottom
-    obs.obs_sceneitem_set_crop(it.item, crop_tmp)
-    vec.x, vec.y = it.scale.x, it.scale.y
-    obs.obs_sceneitem_set_scale(it.item, vec)
-    vec.x, vec.y = it.pos.x, it.pos.y
-    obs.obs_sceneitem_set_pos(it.item, vec)
+    put_transform(it.item, it.crop, it.pos, it.scale)
+    clear_base(it.item)
   end
   release_items()
 end
@@ -132,8 +193,13 @@ end
 local function capture_items()
   local scene_source = obs.obs_frontend_get_current_scene()
   if scene_source == nil then return end
+  if not name_set(cfg.scenes)[obs.obs_source_get_name(scene_source)] then
+    obs.obs_source_release(scene_source)
+    obs.script_log(obs.LOG_INFO, "zoom: scene is not in the scene list, not zooming")
+    return
+  end
   local scene = obs.obs_scene_from_source(scene_source)
-  local names = source_names()
+  local names = name_set(cfg.sources)
   local list = obs.obs_scene_enum_items(scene)
   for _, item in ipairs(list or {}) do
     local source = obs.obs_sceneitem_get_source(item)
@@ -142,17 +208,23 @@ local function capture_items()
       if obs.obs_sceneitem_get_bounds_type(item) ~= obs.OBS_BOUNDS_NONE then
         obs.script_log(obs.LOG_WARNING, "zoom: skipping '" .. name .. "', it uses a bounding box")
       else
+        local ok, display = pcall(display_for_source, source)
+        if not ok then
+          obs.script_log(obs.LOG_WARNING, "zoom: display lookup failed, using the main display: " .. tostring(display))
+          display = CG.CGMainDisplayID()
+        end
         local crop = obs.obs_sceneitem_crop()
         obs.obs_sceneitem_get_crop(item, crop)
         local pos, scale = obs.vec2(), obs.vec2()
         obs.obs_sceneitem_get_pos(item, pos)
         obs.obs_sceneitem_get_scale(item, scale)
         obs.obs_sceneitem_addref(item)
+        write_base(item, { crop = crop, pos = pos, scale = scale })
         table.insert(state.items, {
           item = item, source = source,
           crop = { left = crop.left, top = crop.top, right = crop.right, bottom = crop.bottom },
           pos = { x = pos.x, y = pos.y }, scale = { x = scale.x, y = scale.y },
-          display = display_for_source(source),
+          display = display,
         })
       end
     end
@@ -255,6 +327,13 @@ local function on_frontend_event(event)
     stop_ticking()
     state.wanted = false
     if was_on then set_zoom(true) end
+  elseif event == obs.OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING then
+    state.wanted = false
+    state.progress = 0
+    stop_ticking()
+    restore_items()
+  elseif event == obs.OBS_FRONTEND_EVENT_FINISHED_LOADING then
+    sweep_saved_zoom()
   elseif event == obs.OBS_FRONTEND_EVENT_EXIT or event == obs.OBS_FRONTEND_EVENT_SCRIPTING_SHUTDOWN then
     stop_ticking()
     restore_items()
@@ -268,7 +347,8 @@ end
 
 function script_properties()
   local p = obs.obs_properties_create()
-  obs.obs_properties_add_text(p, "sources", "Screen sources (comma separated)", obs.OBS_TEXT_DEFAULT)
+  obs.obs_properties_add_text(p, "sources", "Screen sources (separated by |)", obs.OBS_TEXT_DEFAULT)
+  obs.obs_properties_add_text(p, "scenes", "Scenes where zoom works (separated by |)", obs.OBS_TEXT_DEFAULT)
   obs.obs_properties_add_float_slider(p, "zoom", "Zoom", 1.25, 4, 0.25)
   obs.obs_properties_add_int(p, "box_x", "Box left (canvas px)", 0, 7680, 1)
   obs.obs_properties_add_int(p, "box_y", "Box top (canvas px)", 0, 4320, 1)
@@ -281,6 +361,7 @@ end
 
 function script_defaults(settings)
   obs.obs_data_set_default_string(settings, "sources", cfg.sources)
+  obs.obs_data_set_default_string(settings, "scenes", cfg.scenes)
   obs.obs_data_set_default_double(settings, "zoom", cfg.zoom)
   obs.obs_data_set_default_int(settings, "box_x", cfg.box_x)
   obs.obs_data_set_default_int(settings, "box_y", cfg.box_y)
@@ -292,6 +373,7 @@ end
 
 function script_update(settings)
   cfg.sources = obs.obs_data_get_string(settings, "sources")
+  cfg.scenes = obs.obs_data_get_string(settings, "scenes")
   cfg.zoom = obs.obs_data_get_double(settings, "zoom")
   cfg.box_x = obs.obs_data_get_int(settings, "box_x")
   cfg.box_y = obs.obs_data_get_int(settings, "box_y")
@@ -307,6 +389,7 @@ function script_load(settings)
   obs.obs_hotkey_load(state.hotkey_id, saved)
   obs.obs_data_array_release(saved)
   obs.obs_frontend_add_event_callback(on_frontend_event)
+  sweep_saved_zoom()
   obs.script_log(obs.LOG_INFO, "zoom: loaded, hotkey " .. HOTKEY_NAME)
 end
 
