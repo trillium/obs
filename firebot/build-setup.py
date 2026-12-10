@@ -36,6 +36,8 @@ HOME_TOKEN = "__HOME__"
 ROWING_PROGRAM = "/usr/bin/python3"
 ROWING_SCRIPT = HOME_TOKEN + "/.local/share/firebot-basics/rowing-snapshot.py"
 NOW_SCRIPT = HOME_TOKEN + "/.local/share/firebot-basics/now-command.py"
+CHAPTER_SCRIPT = HOME_TOKEN + "/.local/share/firebot-basics/obs-chapter.py"
+MARK_PRESET_NAME = "Mark moment"
 
 # The control center's co-working API, on the same MacBook as Firebot.
 COWORK_URL = "http://localhost:7400/api/cowork"
@@ -513,8 +515,38 @@ def build_currency():
     }}
 
 
+def mark_moment_effects():
+    """The OBS chapter goes first: it works for a local recording even when
+    the channel is offline, while Create Stream Marker fails unless live."""
+    note = "$presetListArg[note]"
+    return [
+        {
+            "id": uid("effect:mark-obs-chapter"),
+            "type": "firebot:run-program",
+            "active": True,
+            "programPath": ROWING_PROGRAM,
+            # The note is URL-encoded and attached with "=" so that nothing a
+            # viewer types can change how Run Program splits the line.
+            "programArgs": "%s --note-urlencoded=$urlEncode[%s]" % (CHAPTER_SCRIPT, note),
+            "waitForFinish": True,
+            "hideWindow": True,
+            "runDetached": False,
+        },
+        {
+            "id": uid("effect:mark-twitch-marker"),
+            "type": "firebot:create-stream-marker",
+            "active": True,
+            "description": note,
+        },
+    ]
+
+
+def mark_preset():
+    return preset(MARK_PRESET_NAME, ["note"], mark_moment_effects())
+
+
 def build_presets():
-    presets = [switch_scene_preset(), set_goal_preset()]
+    presets = [switch_scene_preset(), set_goal_preset(), mark_preset()]
     return {p["id"]: p for p in presets}
 
 
@@ -608,6 +640,12 @@ def build_commands():
         % (GOAL_MIN_M, GOAL_MAX_M, COST_GOAL, CURRENCY_NAME),
         goal_preset, {"metres": "$arg[0]", "stampCooldown": "true"}, COST_GOAL))
 
+    marker = custom_command(
+        "marker", "!marker",
+        "Marks a moment on Twitch and in the OBS recording; broadcaster and mods only",
+        [run_preset_effect("marker", mark_preset(), {"note": "$arg[all]"})],
+        user_cooldown=5, global_cooldown=5, restriction=MODS_ONLY["restrictions"][0])
+
     # The chat-list text is built after the commands below so it only names
     # commands that are active (no pointer to the inactive !discord).
     commands = [
@@ -633,7 +671,10 @@ def build_commands():
         custom_command("voice", "!voice", "What Talon is and how the streamer uses it",
                        [chat("voice", voice)]),
     ] + cowork_commands() + control
-    active_triggers = ["!commands"] + [c["trigger"] for c in commands if c["active"]]
+    # !marker is for mods, so the public list leaves it out.
+    commands.append(marker)
+    active_triggers = ["!commands"] + [c["trigger"] for c in commands
+                                       if c["active"] and c is not marker]
     active_triggers.append("!uptime")
     # Chat control costs points and a short viewer gets no reply, so this line
     # is where a viewer learns the price and how to check their balance.

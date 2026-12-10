@@ -6,6 +6,7 @@ Run through before every stream.
 
 - [ ] `stream-mode on` — pause background services (add `--net` for an upload test); fix any network warning first, ideally plug in Ethernet
 - [ ] `stream-mode status` — confirm mode ON and the crew place stopped
+- [ ] OBS recording format is Hybrid MP4 or MOV (Settings > Output > Recording), so `!marker` chapters are written; Twitch's Store past broadcasts is on
 
 ## Notifications
 

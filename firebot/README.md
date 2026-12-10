@@ -5,21 +5,23 @@ the script that imports them. Nothing here holds a token or key.
 
 | File | What it is |
 | --- | --- |
-| `setup/commands.json` | Custom commands `!commands`, `!socials`, `!discord`, `!lurk`, `!rowing`, `!voice`, `!now`, `!project`, the chat-control commands `!cam`, `!code`, `!chat` and `!goal`, and an override that turns Firebot's own `!commands` off |
+| `setup/commands.json` | Custom commands `!commands`, `!socials`, `!discord`, `!lurk`, `!rowing`, `!voice`, `!now`, `!project`, the chat-control commands `!cam`, `!code`, `!chat` and `!goal`, the mod-only `!marker`, and an override that turns Firebot's own `!commands` off |
 | `setup/events.json` | Overlay alerts for follow, raid, sub, gift (community and single) and cheer |
 | `setup/effectqueues.json` | One effect queue that runs the alerts one after another, so banners never cover each other |
 | `setup/timers.json` | One timer: every 20 minutes, after at least 10 chat lines, rotates `!socials` and `!commands` |
 | `setup/counters.json` | The counter that remembers which one the timer posted last |
-| `setup/presets.json` | Two Firebot preset effect lists, `Chat control: switch scene` and `Chat control: set rowing goal`, that `!cam`, `!code`, `!chat` and `!goal` run |
+| `setup/presets.json` | Three Firebot preset effect lists: `Chat control: switch scene` and `Chat control: set rowing goal`, that `!cam`, `!code`, `!chat` and `!goal` run, and `Mark moment` (an OBS recording chapter, then Create Stream Marker) |
 | `setup/currency.json` | The `Stream Points` currency viewers earn by watching and spend on chat control |
 | `setup/settings.json` | Switches overlay instances on so alerts reach the `Stream 1080p` overlay |
 | (in `commands.json`, `events.json`) | Co-working commands `!timer`, `!task`, `!done`, `!drop`, `!mytask`, `!clear`, and a stream-online event that resets the co-working page; see Co-working below |
+| `obs-chapter.py` | What `Mark moment` runs for the chapter: one obs-websocket `CreateRecordChapter` request |
 | `rowing-snapshot.py` | What `!rowing` runs: reads the PM5 bridge and prints one chat line |
 | `now-command.py` | What `!now` and `!project` run: sets and reads the line behind the control center's Now overlay |
 | `build-setup.py` | Generates `setup/*.json` (edit this, not the JSON; `--check` fails if stale) |
 | `install.py` | Imports the setup into a profile |
 | `tests/` | `python3 firebot/tests/test_firebot_setup.py` |
 
+`!marker [note]` is for the broadcaster and mods; it is left out of the public `!commands` list.
 `!uptime` is Firebot's own command and stays as it is.
 
 `install.py` also connects Firebot's OBS integration to obs-websocket (see
@@ -128,6 +130,29 @@ By hand: `curl -X POST 'localhost:7400/api/cowork?action=start&format=text'`.
 - **Scene names** are those in the OBS collection on the streaming MacBook; if a
   scene is renamed, change `CHAT_SCENES` in `build-setup.py`, rebuild and import
   again.
+
+## Marking moments
+
+The `Mark moment` preset takes one argument, `note`, and runs two effects:
+
+1. Run Program `obs-chapter.py`, which adds a chapter named after the note to
+   OBS's current recording (an empty note becomes "Marked moment"). It reads
+   OBS's own obs-websocket config for the port and password at run time. It
+   goes first because it works whenever OBS is recording, live or not.
+2. Create Stream Marker with the note as its description. Twitch accepts this
+   only while live, and only with Store past broadcasts switched on.
+
+`!marker [note]` runs the preset for the broadcaster and mods (5 s cooldown).
+Run the preset from Firebot's Effects tab to mark without chat. The note
+reaches the script URL-encoded (`$urlEncode`), so a viewer-typed note cannot
+change how Run Program splits its line.
+
+**Recording format.** OBS writes chapters only in Hybrid MP4 or MOV: Settings >
+Output > Recording > Recording Format. In MKV or FLV the chapter request is
+refused and the log says so; the Twitch marker is unaffected.
+
+`scripts/stream-markers` turns the marks into lists and clips after the stream;
+see the README at the top of the repo.
 
 ## Importing
 

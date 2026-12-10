@@ -514,5 +514,36 @@
       ]
     },
     "sortTags": []
+  },
+  "d7224700-cd70-5305-aba4-9e21455a585d": {
+    "id": "d7224700-cd70-5305-aba4-9e21455a585d",
+    "name": "Mark moment",
+    "args": [
+      {
+        "name": "note"
+      }
+    ],
+    "effects": {
+      "id": "5ecaed57-9a6d-533f-9aa8-64e89037e10d",
+      "list": [
+        {
+          "id": "04d10204-a23e-53e3-86c6-385973814b8d",
+          "type": "firebot:run-program",
+          "active": true,
+          "programPath": "/usr/bin/python3",
+          "programArgs": "__HOME__/.local/share/firebot-basics/obs-chapter.py --note-urlencoded=$urlEncode[$presetListArg[note]]",
+          "waitForFinish": true,
+          "hideWindow": true,
+          "runDetached": false
+        },
+        {
+          "id": "3b057b80-0a41-5460-a051-89a347c0be62",
+          "type": "firebot:create-stream-marker",
+          "active": true,
+          "description": "$presetListArg[note]"
+        }
+      ]
+    },
+    "sortTags": []
   }
 }

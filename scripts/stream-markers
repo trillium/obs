@@ -1,0 +1,341 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = []
+# ///
+"""Turn a stream's markers into a YouTube chapter list, a highlight list and clips.
+
+  stream-markers                       latest past broadcast's Twitch markers
+  stream-markers --video 2345678901    a specific broadcast
+  stream-markers --recording rec.mp4   also read the chapters OBS wrote
+  stream-markers --recording rec.mp4 --cut [--out DIR]
+                                       write clips: 30 s before to 60 s after each mark
+
+Markers come from the "Mark moment" Firebot preset (!marker), which adds a
+Twitch stream marker and an OBS recording chapter in one action. Twitch's
+markers are on the broadcast's timeline; OBS chapters are on the local
+recording's, so each is listed on its own and --cut uses the recording's.
+
+Twitch needs Store past broadcasts switched on (Creator Dashboard > Settings >
+Stream); without it there is no past broadcast to read markers from.
+
+The Twitch sign-in is read at run time from Firebot's own store
+(<Firebot data>/profiles/Main/auth-twitch.json). It is sent only as an
+Authorization header: never a command-line argument, never printed.
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HELIX = "https://api.twitch.tv/helix"
+VALIDATE = "https://id.twitch.tv/oauth2/validate"
+DEFAULT_AUTH = (Path.home() / "Library/Application Support/Firebot/v5"
+                / "profiles/Main/auth-twitch.json")
+BEFORE_SECONDS = 30
+AFTER_SECONDS = 60
+YOUTUBE_MIN_GAP = 10  # YouTube ignores chapters closer together than this
+YOUTUBE_MIN_CHAPTERS = 3
+DEFAULT_TITLE = "Marked moment"
+
+
+class Fail(Exception):
+    """A problem the person can act on; main prints it and exits 1."""
+
+    def __init__(self, message, code=1):
+        super().__init__(message)
+        self.code = code
+
+
+# ---------- Twitch ------------------------------------------------------------
+
+def read_token(path):
+    """The streamer's access token. The value never leaves this function except
+    as the return value; error messages name the file, never its content."""
+    try:
+        data = json.loads(Path(path).read_text())
+    except OSError:
+        raise Fail("no Twitch sign-in found at %s; open Firebot and sign in to "
+                   "Twitch there first" % path)
+    except ValueError:
+        raise Fail("%s is not valid JSON" % path)
+    streamer = data.get("streamer") if isinstance(data, dict) else None
+    token = None
+    if isinstance(streamer, dict):
+        nested = streamer.get("token")
+        token = streamer.get("access_token") or (
+            nested.get("access_token") if isinstance(nested, dict) else None)
+    if not token:
+        raise Fail("no streamer access token in %s; sign in to Twitch in Firebot "
+                   "(Settings > Accounts)" % path)
+    return token
+
+
+class Twitch:
+    def __init__(self, token, helix=HELIX, validate=VALIDATE):
+        self.token, self.helix, self.validate_url = token, helix, validate
+        self.client_id = self.user_id = None
+
+    def get(self, url, headers):
+        request = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 401:
+                raise Fail("Twitch rejected the saved sign-in (expired?). Open "
+                           "Firebot for a minute so it refreshes the token, then "
+                           "run this again.")
+            if exc.code == 403 or exc.code == 400:
+                raise Fail("Twitch refused the request (HTTP %d): the Firebot "
+                           "sign-in may lack the scope to read markers" % exc.code)
+            raise Fail("Twitch answered HTTP %d" % exc.code)
+        except (urllib.error.URLError, OSError) as exc:
+            raise Fail("cannot reach Twitch (%s)" % getattr(exc, "reason", exc))
+
+    def identify(self):
+        """Client id and user id come from validating the token itself, so the
+        script carries no client id of its own."""
+        info = self.get(self.validate_url, {"Authorization": "OAuth " + self.token})
+        self.client_id, self.user_id = info.get("client_id"), info.get("user_id")
+        if not self.client_id or not self.user_id:
+            raise Fail("Twitch did not say whose sign-in this is")
+
+    def helix_get(self, path, **params):
+        query = urllib.parse.urlencode(params)
+        return self.get("%s/%s?%s" % (self.helix, path, query), {
+            "Authorization": "Bearer " + self.token, "Client-Id": self.client_id})
+
+    def latest_archive(self):
+        self.identify()
+        data = self.helix_get("videos", user_id=self.user_id, type="archive", first=1)
+        videos = data.get("data", [])
+        if not videos:
+            raise Fail(
+                "Twitch lists no past broadcasts for this channel. If Store past "
+                "broadcasts is off (Creator Dashboard > Settings > Stream), "
+                "markers are not kept: turn it on and mark moments on the next "
+                "stream. Otherwise stream at least once with it on.", code=3)
+        return videos[0]
+
+    def markers(self, video_id):
+        """Every marker of one broadcast, oldest first."""
+        self.identify()
+        found, cursor = [], None
+        while True:
+            params = {"video_id": video_id, "first": 100}
+            if cursor:
+                params["after"] = cursor
+            data = self.helix_get("streams/markers", **params)
+            for group in data.get("data", []):
+                for video in group.get("videos", []):
+                    if str(video.get("video_id")) == str(video_id):
+                        found += video.get("markers", [])
+            cursor = data.get("pagination", {}).get("cursor")
+            if not cursor:
+                break
+        return sorted(({"seconds": float(m["position_seconds"]),
+                        "note": (m.get("description") or "").strip()}
+                       for m in found), key=lambda m: m["seconds"])
+
+
+# ---------- recording ---------------------------------------------------------
+
+def run_tool(argv):
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, check=True)
+    except FileNotFoundError:
+        raise Fail("%s is not installed" % argv[0])
+    except subprocess.CalledProcessError as exc:
+        raise Fail("%s failed: %s" % (argv[0], (exc.stderr or "").strip()[-300:]))
+
+
+def recording_chapters(recording):
+    out = run_tool(["ffprobe", "-v", "error", "-show_chapters", "-of", "json",
+                    str(recording)])
+    chapters = json.loads(out.stdout).get("chapters", [])
+    return sorted(({"seconds": float(c["start_time"]),
+                    "note": (c.get("tags", {}).get("title") or "").strip()}
+                   for c in chapters), key=lambda m: m["seconds"])
+
+
+def recording_duration(recording):
+    out = run_tool(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                    "-of", "json", str(recording)])
+    return float(json.loads(out.stdout)["format"]["duration"])
+
+
+# ---------- lists -------------------------------------------------------------
+
+def clock(seconds, always_hours=False):
+    seconds = int(seconds)
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours or always_hours:
+        return "%d:%02d:%02d" % (hours, minutes, secs)
+    return "%d:%02d" % (minutes, secs)
+
+
+def title_of(mark, index):
+    return mark["note"] or "%s %d" % (DEFAULT_TITLE, index)
+
+
+def youtube_chapters(marks):
+    """Lines for a YouTube description. YouTube wants the first chapter at
+    0:00, at least three, each 10 s or more apart; marks too close to the
+    previous chapter are dropped and said so."""
+    lines, notes, last = ["0:00 Start"], [], 0.0
+    for index, mark in enumerate(marks, 1):
+        if mark["seconds"] - last < YOUTUBE_MIN_GAP:
+            notes.append("left out %s (%s): under %d s after the previous chapter"
+                         % (clock(mark["seconds"]), title_of(mark, index),
+                            YOUTUBE_MIN_GAP))
+            continue
+        lines.append("%s %s" % (clock(mark["seconds"]), title_of(mark, index)))
+        last = mark["seconds"]
+    if len(lines) < YOUTUBE_MIN_CHAPTERS:
+        notes.append("YouTube needs at least %d chapters; this list has %d"
+                     % (YOUTUBE_MIN_CHAPTERS, len(lines)))
+    return lines, notes
+
+
+def clip_window(mark, duration=None):
+    start = max(0.0, mark["seconds"] - BEFORE_SECONDS)
+    end = mark["seconds"] + AFTER_SECONDS
+    if duration is not None:
+        end = min(end, duration)
+    return start, end
+
+
+def highlight_list(marks, duration=None):
+    wide = bool(marks) and max(m["seconds"] for m in marks) >= 3600
+    lines = []
+    for index, mark in enumerate(marks, 1):
+        start, end = clip_window(mark, duration)
+        lines.append("%s  %s  (clip %s to %s)" % (
+            clock(mark["seconds"], wide), title_of(mark, index),
+            clock(start, wide), clock(end, wide)))
+    return lines
+
+
+def report(heading, marks, duration=None):
+    out = ["== %s ==" % heading]
+    if not marks:
+        return out + ["no markers", ""]
+    chapters, notes = youtube_chapters(marks)
+    out += ["", "YouTube chapters:"] + chapters
+    out += ["", "Highlights:"] + highlight_list(marks, duration)
+    return out + ["note: " + n for n in notes] + [""]
+
+
+# ---------- clips -------------------------------------------------------------
+
+def slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "mark"
+
+
+def cut_clips(recording, marks, out_dir, reencode=False):
+    recording, out_dir = Path(recording), Path(out_dir)
+    duration = recording_duration(recording)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = []
+    for index, mark in enumerate(marks, 1):
+        start, end = clip_window(mark, duration)
+        name = "%s-mark-%02d-%s-%s%s" % (
+            recording.stem, index, clock(mark["seconds"], True).replace(":", "-"),
+            slug(title_of(mark, index)), recording.suffix)
+        target = out_dir / name
+        if target.exists():
+            print("skipped %s (already there)" % target)
+            continue
+        # -ss before -i seeks by keyframe: fast, and with stream copy the clip
+        # starts at the keyframe at or before the requested second.
+        codec = [] if reencode else ["-c", "copy"]
+        run_tool(["ffmpeg", "-v", "error", "-n", "-ss", "%.3f" % start,
+                  "-i", str(recording), "-t", "%.3f" % (end - start), *codec,
+                  "-map", "0:v:0", "-map", "0:a?", str(target)])
+        print("wrote %s" % target)
+        written.append(target)
+    return written
+
+
+# ---------- command line ------------------------------------------------------
+
+def parse(argv):
+    parser = argparse.ArgumentParser(
+        description=__doc__.split("\n")[0], formatter_class=argparse.RawTextHelpFormatter,
+        epilog="The Twitch sign-in is read from Firebot's store; see the file header.")
+    parser.add_argument("--video", help="Twitch video id (default: the latest past broadcast)")
+    parser.add_argument("--recording", type=Path,
+                        help="local recording (Hybrid MP4 or MOV) to read OBS chapters from")
+    parser.add_argument("--no-twitch", action="store_true",
+                        help="skip Twitch; use only the recording's chapters")
+    parser.add_argument("--cut", action="store_true",
+                        help="write a clip around each recording chapter (needs --recording)")
+    parser.add_argument("--out", type=Path, help="clip folder (default: <recording folder>/clips)")
+    parser.add_argument("--reencode", action="store_true",
+                        help="cut frame-exact instead of stream copy (slower)")
+    parser.add_argument("--auth-file", type=Path,
+                        default=Path(os.environ.get("STREAM_MARKERS_AUTH_FILE", DEFAULT_AUTH)),
+                        help="Firebot's Twitch sign-in file (path only, never the token)")
+    parser.add_argument("--helix-url", default=os.environ.get("STREAM_MARKERS_HELIX", HELIX),
+                        help=argparse.SUPPRESS)
+    parser.add_argument("--validate-url",
+                        default=os.environ.get("STREAM_MARKERS_VALIDATE", VALIDATE),
+                        help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    if args.cut and not args.recording:
+        parser.error("--cut needs --recording")
+    if args.no_twitch and not args.recording:
+        parser.error("--no-twitch needs --recording")
+    return args
+
+
+def main(argv=None):
+    args = parse(argv)
+    try:
+        sections = []
+        if not args.no_twitch:
+            twitch = Twitch(read_token(args.auth_file), args.helix_url, args.validate_url)
+            if args.video:
+                video, label = args.video, "Twitch broadcast %s" % args.video
+            else:
+                latest = twitch.latest_archive()
+                video = latest["id"]
+                label = "Twitch broadcast %s (%s)" % (
+                    video, latest.get("created_at", "date unknown"))
+            sections += report(label, twitch.markers(video))
+        chapters = []
+        if args.recording:
+            if not args.recording.is_file():
+                raise Fail("no recording at %s" % args.recording)
+            chapters = recording_chapters(args.recording)
+            sections += report("Recording %s" % args.recording.name, chapters,
+                               recording_duration(args.recording))
+            if not chapters:
+                sections += ["note: this recording has no chapters. OBS writes them "
+                             "only in Hybrid MP4 or MOV (Settings > Output > Recording "
+                             "> Recording Format), and only for marks made while "
+                             "recording.", ""]
+        print("\n".join(sections).rstrip())
+        if args.cut:
+            if not chapters:
+                raise Fail("nothing to cut: the recording has no chapters")
+            print()
+            cut_clips(args.recording, chapters,
+                      args.out or args.recording.parent / "clips", args.reencode)
+    except Fail as exc:
+        print("stream-markers: %s" % exc, file=sys.stderr)
+        return exc.code
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

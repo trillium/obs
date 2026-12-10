@@ -61,7 +61,7 @@ class SetupFiles(unittest.TestCase):
         self.assertEqual(triggers, {"!commands", "!socials", "!discord", "!lurk",
                                     "!rowing", "!voice", "!timer", "!task", "!done",
                                     "!drop", "!mytask", "!clear",
-                                    "!cam", "!code", "!chat", "!goal", "!now", "!project"})
+                                    "!cam", "!code", "!chat", "!goal", "!now", "!project", "!marker"})
         self.assertNotIn("firebot:uptime", commands["systemCommandOverrides"])
 
     def test_now_is_streamer_only_and_project_is_for_anyone(self):
@@ -172,6 +172,7 @@ class SetupFiles(unittest.TestCase):
                  "firebot:runcommand", "firebot:update-counter",
                  "firebot:conditional-effects", "firebot:log-message",
                  "firebot:run-effect-list", "firebot:customvariable",
+                 "firebot:create-stream-marker",
                  "firebot:http-request", "ebiggz:obs-change-scene",
                  "firebot:stop-effect-execution", "firebot:currency"}
         used = set()
@@ -238,6 +239,35 @@ class SetupFiles(unittest.TestCase):
         urls = [n["url"] for n in walk(event) if isinstance(n, dict) and "url" in n]
         self.assertEqual(len(urls), 1)
         self.assertIn("action=reset", urls[0])
+
+    def mark_preset(self):
+        return next(p for p in read("presets.json").values() if p["name"] == "Mark moment")
+
+    def test_mark_moment_preset_makes_the_chapter_then_the_twitch_marker(self):
+        # Task goal: one action marks Twitch and the local recording.
+        preset = self.mark_preset()
+        self.assertEqual(preset["args"], [{"name": "note"}])
+        first, second = preset["effects"]["list"]
+        self.assertEqual(first["type"], "firebot:run-program")
+        self.assertIn("obs-chapter.py", first["programArgs"])
+        self.assertIn("--note-urlencoded=$urlEncode[$presetListArg[note]]",
+                      first["programArgs"])
+        self.assertEqual(second["type"], "firebot:create-stream-marker")
+        self.assertEqual(second["description"], "$presetListArg[note]")
+
+    def test_marker_command_runs_the_preset_for_broadcaster_and_mods_only(self):
+        cmds = read("commands.json")["customCommands"].values()
+        marker = next(c for c in cmds if c["trigger"] == "!marker")
+        (run,) = marker["effects"]["list"]
+        self.assertEqual((run["type"], run["listType"], run["presetListId"]),
+                         ("firebot:run-effect-list", "preset", self.mark_preset()["id"]))
+        self.assertEqual(run["presetListArgs"], {"note": "$arg[all]"})
+        (restriction,) = marker["restrictionData"]["restrictions"]
+        self.assertEqual(restriction["type"], "firebot:permissions")
+        self.assertEqual(sorted(restriction["roleIds"]), ["broadcaster", "mod"])
+        listing = next(c for c in read("commands.json")["customCommands"].values()
+                       if c["trigger"] == "!commands")["effects"]["list"][0]["message"]
+        self.assertNotIn("!marker", listing)
 
     def test_overlay_instances_switched_on_for_stream_1080p(self):
         # Without this Firebot sends the HTML effect untagged and the overlay
@@ -428,7 +458,8 @@ class ChatControl(unittest.TestCase):
             self.assertEqual(run["presetListArgs"]["cost"], str(price))
 
     def test_points_are_taken_only_after_the_call_went_through_and_never_from_mods(self):
-        for preset in read("presets.json").values():
+        for preset in (p for p in read("presets.json").values()
+                       if p["name"].startswith("Chat control:")):
             charges = [n for n in walk(preset) if isinstance(n, dict)
                        and n.get("type") == "firebot:currency"]
             (charge,) = charges
@@ -493,6 +524,7 @@ class Installer(unittest.TestCase):
         (self.profile / "auth-twitch.json").write_text('{"streamer": "kept-in-backup"}')
         self.lock = self.tmp / "lock"
         self.dest = self.tmp / "share/rowing-snapshot.py"
+        self.chapter_dest = self.tmp / "share/obs-chapter.py"
         self.obs_config = self.tmp / "obs-websocket.json"
         self.obs_config.write_text(json.dumps({
             "server_enabled": True, "auth_required": True, "server_port": 4466,
@@ -501,6 +533,7 @@ class Installer(unittest.TestCase):
     def run_install(self, *extra, confirmed=True, firebot_open=False):
         args = ["--data-dir", str(self.data), "--lock-dir", str(self.lock),
                 "--rowing-script-dest", str(self.dest),
+                "--chapter-script-dest", str(self.chapter_dest),
                 "--obs-config", str(self.obs_config), *extra]
         if confirmed:
             args.append("--confirmed-offline")
@@ -561,9 +594,10 @@ class Installer(unittest.TestCase):
         self.assertTrue((backups[0] / "auth-twitch.json").exists())
         cmds = json.loads((self.profile / "chat/commands.json").read_text())["customCommands"]
         self.assertIn("mine", cmds)  # the streamer's own command survives
-        self.assertEqual(len(cmds), 19)
+        self.assertEqual(len(cmds), 20)
         self.assertFalse(self.lock.exists())
         self.assertTrue(self.dest.exists())
+        self.assertTrue(self.chapter_dest.exists())
 
     def test_import_writes_the_alert_queue_the_events_name(self):
         self.assertEqual(self.run_install().returncode, 0)
@@ -571,6 +605,16 @@ class Installer(unittest.TestCase):
         events = json.loads((self.profile / "events/events.json").read_text())["mainEvents"]
         alerts = [e for e in events if e["eventId"] != "stream-online"]
         self.assertEqual({e["effects"]["queue"] for e in alerts}, {queue["id"]})
+
+    def test_import_writes_the_preset_where_firebot_reads_presets(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        presets = json.loads(
+            (self.profile / "effects/preset-effect-lists.json").read_text())
+        (preset,) = [p for p in presets.values() if p["name"] == "Mark moment"]
+        written = (self.profile / "chat/commands.json").read_text()
+        self.assertIn(preset["id"], written)
+        self.assertNotIn("__HOME__", json.dumps(preset))
+        self.assertIn(str(Path.home()), json.dumps(preset))
 
     def test_second_import_changes_nothing_and_keeps_counter_value(self):
         self.run_install()

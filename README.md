@@ -25,7 +25,7 @@ Keeps the speaker sharp and blurs the rest of a webcam source. The **Person Blur
 
 ### `firebot` — Alerts, Chat Commands, a Timer and Chat Control of OBS
 
-Setup files and an importer for Firebot's follow/raid alerts, `!socials`, `!commands`, `!lurk`, `!rowing`, `!voice`, `!now`, `!project`, a rotating chat timer, and `!cam`, `!code`, `!chat` and `!goal`, which let viewers spend Firebot points to switch scenes and set the rowing goal (guarded against private scenes). See [firebot/README.md](firebot/README.md).
+Setup files and an importer for Firebot's follow/raid alerts, `!socials`, `!commands`, `!lurk`, `!rowing`, `!voice`, `!now`, `!project`, a mod-only `!marker` (Twitch marker plus OBS chapter), a rotating chat timer, and `!cam`, `!code`, `!chat` and `!goal`, which let viewers spend Firebot points to switch scenes and set the rowing goal (guarded against private scenes). See [firebot/README.md](firebot/README.md).
 
 ### `obs-control-center` — the `/now` overlay
 
@@ -55,6 +55,22 @@ imessage status   # Check if imagent is running
 Installed to `~/bin/imessage` via symlink.
 
 **How it works:** `launchctl bootout` fully unregisters the daemon so launchd won't respawn it (on crash, Mach port lookup, or distributed notification). `launchctl bootstrap` brings it back.
+
+### `stream-markers` — Chapter List, Highlight List and Clips
+
+After a stream, reads the broadcast's Twitch markers (Helix) and the local recording's chapters, and prints a YouTube chapter list and a highlight list with times and notes. Marks come from Firebot's `Mark moment` preset / `!marker` (see [firebot/README.md](firebot/README.md)).
+
+```bash
+scripts/stream-markers                                   # latest past broadcast's Twitch markers
+scripts/stream-markers --recording rec.mp4               # plus the recording's OBS chapters
+scripts/stream-markers --recording rec.mp4 --cut         # clips: 30 s before to 60 s after each chapter
+```
+
+- Needs `uv`, and `ffmpeg`/`ffprobe` for the recording and clips.
+- Twitch's **Store past broadcasts** must be on, or there is no past broadcast to read markers from.
+- The Twitch sign-in is read at run time from Firebot's `auth-twitch.json` and sent only as a header: never an argument, never printed. If Twitch rejects it, open Firebot for a minute so it refreshes the token.
+- Chapters exist only in Hybrid MP4 or MOV recordings. Clips are stream-copied (start on the keyframe at or before the cut); `--reencode` makes them frame-exact.
+- `scripts/test-stream-markers` runs against a local stand-in for Twitch and real ffmpeg on generated recordings.
 
 ### `stream-mode` — Lean the MacBook Down for a Stream
 

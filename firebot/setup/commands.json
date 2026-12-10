@@ -1313,6 +1313,57 @@
       "subCommands": [],
       "sortTags": [],
       "count": 0
+    },
+    "a61a7ebc-3aa2-5bb9-95a3-d1b1f7ea98de": {
+      "id": "a61a7ebc-3aa2-5bb9-95a3-d1b1f7ea98de",
+      "name": "marker",
+      "type": "custom",
+      "active": true,
+      "trigger": "!marker",
+      "description": "Marks a moment on Twitch and in the OBS recording; broadcaster and mods only",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 5,
+        "user": 5
+      },
+      "effects": {
+        "id": "dd432fb0-b5d9-5c20-bc57-eb30544f4a91",
+        "list": [
+          {
+            "id": "96ac9cec-6b9d-5a92-bc3e-7df2680b7837",
+            "type": "firebot:run-effect-list",
+            "active": true,
+            "listType": "preset",
+            "presetListId": "d7224700-cd70-5305-aba4-9e21455a585d",
+            "presetListArgs": {
+              "note": "$arg[all]"
+            }
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [
+          {
+            "id": "e60cb432-b4f1-51cd-b084-7ff52c42b428",
+            "type": "firebot:permissions",
+            "mode": "roles",
+            "roleIds": [
+              "broadcaster",
+              "mod"
+            ]
+          }
+        ],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
     }
   },
   "systemCommandOverrides": {
