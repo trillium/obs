@@ -1,0 +1,455 @@
+#!/bin/bash
+# Lean the MacBook down for a stream: pause background services, then resume.
+#
+# Usage:
+#   stream-mode on [--force] [--net]   pause what the service list marks, save it
+#   stream-mode off                    resume exactly what `on` saved
+#   stream-mode status [--net]         mode, paused list, crew place, network
+#   stream-mode reading [--minutes N]  CPU/process-start reading, logged as JSON
+#
+# The real service list is private and lives only on the machine that runs this:
+#   ~/.config/obs-stream-mode/services.tsv   (label <TAB> group <TAB> action)
+# Actions: keep, pause, freeze, crew, leave. See stream-mode.services.example.tsv.
+#
+# Saved state: ~/.local/state/obs-stream-mode/paused.txt (present = mode on)
+#              ~/.local/state/obs-stream-mode/readings.jsonl
+#
+# Environment overrides (used by tests, rarely needed):
+#   STREAM_MODE_STATE_DIR  STREAM_MODE_CONFIG  STREAM_MODE_LAUNCHCTL
+#   STREAM_MODE_CREW_LABEL        launchd label of the crew work place
+#   STREAM_MODE_TASK_PATTERN      ERE matching a running crew task's process
+#   STREAM_MODE_MONITOR_HISTORY   system-monitor per-second history (JSON lines)
+#   STREAM_MODE_WINDOW_SECS       reading window in seconds (tests only)
+#   STREAM_MODE_BOOTOUT_WAIT      seconds to wait for a label to clear (default 30)
+
+set -euo pipefail
+
+STATE_DIR="${STREAM_MODE_STATE_DIR:-$HOME/.local/state/obs-stream-mode}"
+CONFIG="${STREAM_MODE_CONFIG:-$HOME/.config/obs-stream-mode/services.tsv}"
+LAUNCHCTL="${STREAM_MODE_LAUNCHCTL:-launchctl}"
+CREW_LABEL="${STREAM_MODE_CREW_LABEL:-com.getinfinitary.infinitary.work}"
+TASK_PATTERN="${STREAM_MODE_TASK_PATTERN:-(^|/)(claude|codex)( |$)}"
+MONITOR_HISTORY="${STREAM_MODE_MONITOR_HISTORY:-$HOME/code/system-monitor/data/history.jsonl}"
+WEAK_DBM=-67
+BOOTOUT_WAIT="${STREAM_MODE_BOOTOUT_WAIT:-30}"
+
+PAUSED="$STATE_DIR/paused.txt"
+READINGS="$STATE_DIR/readings.jsonl"
+DOMAIN="gui/$(id -u)"
+TAB=$'\t'
+
+usage() {
+  echo "Usage: stream-mode {on [--force] [--net] | off | status [--net] | reading [--minutes N]}"
+  exit 1
+}
+
+# ---------- config ------------------------------------------------------------
+
+# rows_for ACTION: print "label<TAB>group" for each list row with that action.
+rows_for() {
+  [[ -f "$CONFIG" ]] || return 0
+  awk -F'\t' -v act="$1" '$0 !~ /^[[:space:]]*(#|$)/ && $3 == act { print $1 "\t" $2 }' "$CONFIG"
+}
+
+require_config() {
+  if [[ ! -f "$CONFIG" ]]; then
+    echo "No service list at $CONFIG" >&2
+    echo "Copy scripts/stream-mode.services.example.tsv there and edit it." >&2
+    exit 1
+  fi
+}
+
+# ---------- launchd helpers ---------------------------------------------------
+
+is_loaded() { "$LAUNCHCTL" print "$DOMAIN/$1" >/dev/null 2>&1; }
+
+service_pid() {
+  "$LAUNCHCTL" list "$1" 2>/dev/null | sed -n 's/.*"PID" = \([0-9][0-9]*\);.*/\1/p' | head -1
+}
+
+# plist_for LABEL: a bootstrap-able plist path, or empty.
+plist_for() {
+  local label="$1" p
+  for p in "$HOME/Library/LaunchAgents/$label.plist" "/Library/LaunchAgents/$label.plist"; do
+    [[ -f "$p" ]] && { echo "$p"; return; }
+  done
+  "$LAUNCHCTL" print "$DOMAIN/$label" 2>/dev/null | sed -n 's/^[[:space:]]*path = //p' | head -1
+}
+
+descendants() { # pid -> all descendant pids, children before grandchildren
+  local c
+  for c in $(pgrep -P "$1" 2>/dev/null || true); do
+    echo "$c"
+    descendants "$c"
+  done
+}
+
+# inside_crew_place: this script is running under the crew place's own process
+# tree, so booting the place out would kill the script after the first step.
+inside_crew_place() {
+  local pid p
+  pid=$(service_pid "$CREW_LABEL")
+  [[ -n "$pid" ]] || return 1
+  p=$$
+  while [[ -n "$p" && "$p" -gt 1 ]]; do
+    [[ "$p" == "$pid" ]] && return 0
+    p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ') || break
+  done
+  return 1
+}
+
+crew_task_running() {
+  local pid p cmd
+  pid=$(service_pid "$CREW_LABEL")
+  [[ -n "$pid" ]] || return 1
+  for p in $(descendants "$pid"); do
+    cmd=$(ps -o command= -p "$p" 2>/dev/null || true)
+    if [[ "$cmd" =~ $TASK_PATTERN ]]; then
+      echo "pid $p: ${cmd:0:80}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# ---------- network -----------------------------------------------------------
+
+network_line() {
+  local with_net="$1" iface kind sp signal noise mcs line
+  iface=$(route -n get default 2>/dev/null | awk '/interface:/ {print $2}' || true)
+  if [[ -z "$iface" ]]; then
+    echo "network: no default route"
+    return
+  fi
+  kind=$(networksetup -listallhardwareports 2>/dev/null |
+    awk -v d="$iface" '/^Hardware Port:/ {p=$0; sub(/^Hardware Port: /,"",p)} $1=="Device:" && $2==d {print p}' || true)
+  if [[ "$kind" == "Wi-Fi" ]]; then
+    sp=$(system_profiler SPAirPortDataType 2>/dev/null | awk '/Current Network Information:/ {f=1} f' || true)
+    signal=$(echo "$sp" | sed -n 's/.*Signal \/ Noise: \(-[0-9]*\) dBm \/ \(-[0-9]*\) dBm.*/\1/p' | head -1)
+    noise=$(echo "$sp" | sed -n 's/.*Signal \/ Noise: \(-[0-9]*\) dBm \/ \(-[0-9]*\) dBm.*/\2/p' | head -1)
+    mcs=$(echo "$sp" | sed -n 's/.*MCS Index: \([0-9]*\).*/\1/p' | head -1)
+    line="network: Wi-Fi ($iface) signal ${signal:-?} dBm, noise ${noise:-?} dBm, MCS ${mcs:-?}"
+    if [[ -n "$signal" && "$signal" -lt "$WEAK_DBM" ]]; then
+      line="$line  WARNING: signal below $WEAK_DBM dBm; use Ethernet if you can"
+    fi
+  else
+    line="network: wired (${kind:-$iface}, $iface)"
+  fi
+  if [[ "$with_net" == 1 ]]; then
+    local up
+    # -d skips the download test, leaving upload; -u would skip upload.
+    up=$(networkQuality -d -M 15 2>&1 | sed -n 's/.*Uplink capacity: *//p' | head -1 || true)
+    line="$line; upload ${up:-test failed}"
+  fi
+  echo "$line"
+}
+
+# ---------- on ----------------------------------------------------------------
+
+# Write each item to paused.txt BEFORE stopping it, so an interrupted `on`
+# still leaves a list `off` can restore (off skips anything already running).
+record() { printf '%s\n' "$1" >> "$PAUSED"; }
+
+stop_service() { # label kind(svc|crew)
+  local label="$1" kind="$2" plist
+  if ! is_loaded "$label"; then
+    echo "  skip $label (already stopped)"
+    return 0
+  fi
+  plist=$(plist_for "$label")
+  if [[ -z "$plist" ]]; then
+    echo "  KEEP $label: no plist found, so it could not be restored" >&2
+    return 1
+  fi
+  record "$kind$TAB$label$TAB$plist"
+  "$LAUNCHCTL" bootout "$DOMAIN/$label" 2>/dev/null || true
+  # bootout can answer before the job's run has gone; wait for the label to clear.
+  local waited=0
+  while is_loaded "$label" && [[ $waited -lt "$BOOTOUT_WAIT" ]]; do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if is_loaded "$label"; then
+    echo "  WARN $label still loaded after bootout" >&2
+    return 1
+  fi
+  echo "  stopped $label"
+}
+
+freeze_matches() { # ERE pattern for pgrep -f
+  local pattern="$1" pids p all="" lstart cmd state
+  pids=$(pgrep -f "$pattern" 2>/dev/null || true)
+  for p in $pids; do
+    [[ "$p" == "$$" || "$p" == "$PPID" ]] && continue
+    all="$all $p $(descendants "$p" | tr '\n' ' ')"
+  done
+  # Parents first, so a stopped parent cannot start new children meanwhile.
+  for p in $all; do
+    [[ "$p" == "$$" ]] && continue
+    state=$(ps -o state= -p "$p" 2>/dev/null | tr -d ' ' || true)
+    [[ -n "$state" ]] || continue
+    if [[ "$state" == T* ]]; then
+      continue
+    fi
+    # The process can exit between the state read and here; ps then exits 1.
+    lstart=$(ps -o lstart= -p "$p" 2>/dev/null | sed 's/^ *//') || continue
+    cmd=$(ps -o command= -p "$p" 2>/dev/null | cut -c1-60) || continue
+    [[ -n "$lstart" ]] || continue
+    record "proc$TAB$p$TAB$lstart$TAB$cmd"
+    kill -STOP "$p" 2>/dev/null && echo "  froze pid $p: $cmd"
+  done
+}
+
+on() {
+  local force=0 with_net=0 arg
+  for arg in "$@"; do
+    case "$arg" in
+      --force) force=1 ;;
+      --net) with_net=1 ;;
+      *) usage ;;
+    esac
+  done
+  require_config
+  mkdir -p "$STATE_DIR"
+
+  if inside_crew_place; then
+    echo "Refusing: this shell runs inside the crew work place ($CREW_LABEL), so stopping it would end this command." >&2
+    echo "Run stream-mode from a normal terminal or over SSH." >&2
+    return 1
+  fi
+
+  local busy
+  if busy=$(crew_task_running); then
+    if [[ "$force" == 1 ]]; then
+      echo "Crew place is running a task ($busy); continuing because of --force."
+    else
+      echo "Refusing: the crew work place ($CREW_LABEL) is running a task ($busy)." >&2
+      echo "Wait for it to finish, or run: stream-mode on --force" >&2
+      return 1
+    fi
+  fi
+
+  if [[ -f "$PAUSED" ]]; then
+    echo "Stream mode was already on or interrupted; finishing the pause."
+  else
+    echo "# stream-mode paused list, started $(date '+%F %T')" > "$PAUSED"
+  fi
+
+  local failures=0 label group
+  echo "Crew places:"
+  stop_service "$CREW_LABEL" crew || failures=$((failures + 1))
+  while IFS=$'\t' read -r label group; do
+    [[ -n "$label" && "$label" != "$CREW_LABEL" ]] || continue
+    stop_service "$label" crew || failures=$((failures + 1))
+  done < <(rows_for crew)
+
+  echo "Login services:"
+  while IFS=$'\t' read -r label group; do
+    [[ -n "$label" ]] || continue
+    stop_service "$label" svc || failures=$((failures + 1))
+  done < <(rows_for pause)
+
+  echo "Watcher processes:"
+  while IFS=$'\t' read -r label group; do
+    [[ -n "$label" ]] || continue
+    freeze_matches "$label"
+  done < <(rows_for freeze)
+
+  echo "Stream mode is ON. Paused $(grep -vc '^#' "$PAUSED") item(s); undo with: stream-mode off"
+  network_line "$with_net"
+  [[ "$failures" == 0 ]] || { echo "$failures item(s) could not be stopped (see above)." >&2; return 1; }
+}
+
+# ---------- off ---------------------------------------------------------------
+
+off() {
+  if [[ ! -f "$PAUSED" ]]; then
+    echo "Stream mode is already off."
+    return 0
+  fi
+  local remaining="$PAUSED.remaining" failures=0
+  : > "$remaining"
+  local kind a b c
+
+  # Services first, crew place last, so the crew restarts into a normal machine.
+  for pass in svc proc crew; do
+    while IFS=$'\t' read -r kind a b c; do
+      [[ "$kind" == "$pass" ]] || continue
+      case "$kind" in
+        svc|crew)
+          if is_loaded "$a"; then
+            echo "  skip $a (already running)"
+          elif [[ ! -f "$b" ]]; then
+            echo "  FAILED $a: plist $b is missing" >&2
+            printf '%s\t%s\t%s\n' "$kind" "$a" "$b" >> "$remaining"
+            failures=$((failures + 1))
+          elif "$LAUNCHCTL" bootstrap "$DOMAIN" "$b" 2>/dev/null || is_loaded "$a"; then
+            echo "  started $a"
+          else
+            echo "  FAILED $a: bootstrap refused" >&2
+            printf '%s\t%s\t%s\n' "$kind" "$a" "$b" >> "$remaining"
+            failures=$((failures + 1))
+          fi
+          ;;
+        proc)
+          # Same pid and same start time, or it is a different process now.
+          local now
+          now=$(ps -o lstart= -p "$a" 2>/dev/null | sed 's/^ *//' || true)
+          if [[ -n "$now" && "$now" == "$b" ]]; then
+            kill -CONT "$a" 2>/dev/null && echo "  continued pid $a: $c"
+          else
+            echo "  gone pid $a (exited or reused); nothing to resume"
+          fi
+          ;;
+      esac
+    done < <(grep -v '^#' "$PAUSED" || true)
+  done
+
+  if [[ "$failures" == 0 ]]; then
+    rm -f "$PAUSED" "$remaining"
+    echo "Stream mode is OFF."
+  else
+    { head -1 "$PAUSED"; cat "$remaining"; } > "$PAUSED.new"
+    mv "$PAUSED.new" "$PAUSED"
+    rm -f "$remaining"
+    echo "Stream mode is still ON: $failures item(s) failed to resume; run stream-mode off again." >&2
+    return 1
+  fi
+}
+
+# ---------- status ------------------------------------------------------------
+
+status() {
+  local with_net=0 arg
+  for arg in "$@"; do
+    case "$arg" in
+      --net) with_net=1 ;;
+      *) usage ;;
+    esac
+  done
+  if [[ -f "$PAUSED" ]]; then
+    echo "mode: ON"
+    echo "paused:"
+    grep -v '^#' "$PAUSED" | awk -F'\t' '{ if ($1=="proc") print "  proc " $2 " " $4; else print "  " $1 " " $2 }' || true
+  else
+    echo "mode: OFF"
+  fi
+  if is_loaded "$CREW_LABEL"; then
+    local pid busy
+    pid=$(service_pid "$CREW_LABEL")
+    if busy=$(crew_task_running); then
+      echo "crew place: running a task ($busy)"
+    else
+      echo "crew place: running, idle (pid ${pid:--})"
+    fi
+  else
+    echo "crew place: stopped"
+  fi
+  network_line "$with_net"
+
+  if [[ -f "$CONFIG" ]]; then
+    local listed unknown
+    listed=$(awk -F'\t' '$0 !~ /^[[:space:]]*(#|$)/ {print $1}' "$CONFIG"; echo "$CREW_LABEL")
+    unknown=$("$LAUNCHCTL" list 2>/dev/null | awk 'NR>1 {print $3}' |
+      grep -v -e '^com\.apple\.' -e '^application\.' -e '^0x' -e '^[0-9]' -e '^-$' |
+      grep -vxF -f <(echo "$listed") | sort -u || true)
+    if [[ -n "$unknown" ]]; then
+      echo "not in the service list (decide keep/pause/leave):"
+      echo "$unknown" | sed 's/^/  /'
+    else
+      echo "every login service is in the list"
+    fi
+  else
+    echo "no service list at $CONFIG"
+  fi
+}
+
+# ---------- reading -----------------------------------------------------------
+
+sysctl_n() { sysctl -n "$1" 2>/dev/null || echo 0; }
+
+reading() {
+  local minutes=1
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --minutes) minutes="${2:-}"; shift 2 || usage ;;
+      *) usage ;;
+    esac
+  done
+  [[ "$minutes" =~ ^[0-9]+$ && "$minutes" -ge 1 ]] || usage
+  mkdir -p "$STATE_DIR"
+
+  local secs="${STREAM_MODE_WINDOW_SECS:-$((minutes * 60))}" ncpu nP nE mode
+  ncpu=$(sysctl_n hw.logicalcpu)
+  nP=$(sysctl_n hw.perflevel0.logicalcpu)
+  nE=$(sysctl_n hw.perflevel1.logicalcpu)
+  [[ -f "$PAUSED" ]] && mode=on || mode=off
+
+  # One forward window for every figure, so the mode tag describes the load.
+  # `top -l 2` discards its first sample (its %CPU is invalid) and reports the
+  # second, taken after the interval; the PID counter is read on either side.
+  pid_now() { sh -c 'echo $$'; }
+  local p1 p2 t1 t2 topout starts busy
+  p1=$(pid_now); t1=$(date +%s)
+  topout=$(top -l 2 -s "$secs" -n 8 -o cpu -stats pid,command,cpu 2>/dev/null || true)
+  p2=$(pid_now); t2=$(date +%s)
+  starts=$(awk -v a="$p1" -v b="$p2" -v dt=$((t2 - t1)) 'BEGIN { d=b-a; if (d<0) d+=99999; printf "%.0f", d/dt }')
+  busy=$(echo "$topout" | awk -v n="$ncpu" '/^CPU usage:/ {l=$0} END { sub(/.*, /,"",l); sub(/% idle.*/,"",l); printf "%.2f", (100-l)/100*n }')
+
+  # system-monitor writes one row a second: {"epoch": N, "cpu": {"per_core": [..]}},
+  # cores in kernel order, which lists the E-cores first on Apple silicon.
+  # Only the file's tail is read; it grows to 50 MB.
+  local source="top sample (${minutes} min)" pbusy=null ebusy=null stats
+  if [[ -f "$MONITOR_HISTORY" ]]; then
+    stats=$(tail -n $((secs + 60)) "$MONITOR_HISTORY" | jq -sc --argjson since "$t1" --argjson nE "$nE" '
+      [.[] | select(.epoch >= $since) | .cpu.per_core] as $rows
+      | if ($rows | length) == 0 then null else
+        ($rows | length) as $n
+        | [range(0; ($rows[0] | length)) as $i | ([$rows[] | .[$i]] | add / $n)] as $avg
+        | { busy: (($avg | add) / 100),
+            e: ($avg[0:$nE] | add / length),
+            p: ($avg[$nE:] | add / length) } end' 2>/dev/null || true)
+    if [[ -n "$stats" && "$stats" != null ]]; then
+      source="system-monitor history (${minutes} min)"
+      busy=$(jq -r '.busy' <<<"$stats")
+      pbusy=$(jq -c '.p' <<<"$stats")
+      ebusy=$(jq -c '.e' <<<"$stats")
+    fi
+  fi
+
+  # Last sample's process table: "PID COMMAND %CPU" header, then rows.
+  local top_json
+  top_json=$(echo "$topout" | awk '/^PID/ {t=1; n=0; delete r; next} t && NF>=3 { r[n++]=$0 } END { for (i=0;i<n;i++) print r[i] }' |
+    awk '{ cpu=$NF; pid=$1; $1=""; $NF=""; sub(/^ +/,""); sub(/ +$/,""); printf "%s\t%s\t%s\n", pid, $0, cpu }' |
+    jq -Rsc 'split("\n") | map(select(length>0) | split("\t") | {pid: (.[0]|tonumber), cmd: .[1], cpu: (.[2]|tonumber)})')
+  [[ -n "$top_json" ]] || top_json="[]"
+
+  local split="P/E split unavailable (no system-monitor history for this window)"
+  [[ "$pbusy" != null && "$ebusy" != null ]] && split=$(printf 'P-cores %.0f%% busy (%s), E-cores %.0f%% busy (%s)' "$pbusy" "$nP" "$ebusy" "$nE")
+  echo "mode: $mode   source: $source"
+  printf 'average busy cores: %s of %s\n' "$busy" "$ncpu"
+  echo "$split"
+  echo "process starts: ${starts}/s"
+  echo "top processes:"
+  jq -r '.[] | "  \(.cpu)%  \(.cmd) (\(.pid))"' <<<"$top_json"
+
+  jq -nc --arg ts "$(date -u +%FT%TZ)" --arg mode "$mode" --arg source "$source" \
+    --argjson minutes "$minutes" --argjson busy "$busy" --argjson ncpu "$ncpu" \
+    --argjson p "$pbusy" --argjson e "$ebusy" --argjson starts "$starts" --argjson top "$top_json" \
+    '{ts:$ts, mode:$mode, source:$source, minutes:$minutes, cores:$ncpu, busy_cores:$busy,
+      p_busy_pct:$p, e_busy_pct:$e, starts_per_sec:$starts, top:$top}' >> "$READINGS"
+  echo "appended to $READINGS"
+}
+
+# ---------- main --------------------------------------------------------------
+
+[[ $# -lt 1 ]] && usage
+cmd="$1"
+shift
+case "$cmd" in
+  on)      on "$@" ;;
+  off)     off ;;
+  status)  status "$@" ;;
+  reading) reading "$@" ;;
+  *)       usage ;;
+esac

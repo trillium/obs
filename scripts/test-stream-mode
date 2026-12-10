@@ -1,0 +1,119 @@
+#!/bin/bash
+# Behavior test for stream-mode against a stand-in launchctl and real processes.
+# Checks: refuse while crew work runs or when run from inside the crew place;
+# stop only what is loaded; save exactly that before stopping; restore exactly
+# that, also after an interrupted or repeated run; the upload test flag; the
+# reading window.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+T="$(mktemp -d)"
+cleanup() {
+  for p in $(cat "$T"/pids 2>/dev/null); do
+    pkill -CONT -P "$p" 2>/dev/null; kill -CONT "$p" 2>/dev/null
+    pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null
+  done
+  rm -rf "$T"
+}
+trap cleanup EXIT
+export HOME="$T/home"
+mkdir -p "$HOME/Library/LaunchAgents" "$T/loaded" "$T/bin"
+export STREAM_MODE_STATE_DIR="$T/state" STREAM_MODE_CONFIG="$T/services.tsv"
+export STREAM_MODE_LAUNCHCTL="$T/launchctl" STREAM_MODE_CREW_LABEL=test.crew
+export STREAM_MODE_TASK_PATTERN='sleep 7302' STREAM_MODE_BOOTOUT_WAIT=10
+export FAKE_LOADED="$T/loaded"
+
+# Stand-in launchd. FAKE_DIE_ON=label kills the caller right after that bootout
+# (an interrupted `on`); FAKE_SLOW=label makes that bootout take 2 seconds to land.
+cat > "$T/launchctl" <<'FAKE'
+#!/bin/bash
+d="$FAKE_LOADED"
+case "$1" in
+  print)    [[ -f "$d/${2##*/}" ]] ;;
+  list)     if [[ -n "${2:-}" ]]; then [[ -f "$d/$2" ]] && echo "	\"PID\" = $(cat "$d/$2");"
+            else echo "PID Status Label"; for f in "$d"/*; do [[ -f $f ]] && echo "$(cat $f)	0	$(basename $f)"; done; echo "-	0	com.apple.foo"; fi ;;
+  bootout)  l="${2##*/}"
+            if [[ "${FAKE_SLOW:-}" == "$l" ]]; then (sleep 2; rm -f "$d/$l") >/dev/null 2>&1 &
+            else rm -f "$d/$l"; fi
+            [[ "${FAKE_DIE_ON:-}" == "$l" ]] && kill -9 "$PPID" ;;
+  bootstrap) l=$(basename "$3" .plist); echo $$ > "$d/$l" ;;
+esac
+FAKE
+chmod +x "$T/launchctl"
+# networkQuality stand-in with the real flag meaning: -u skips upload, -d skips download.
+cat > "$T/bin/networkQuality" <<'FAKE'
+#!/bin/bash
+for a in "$@"; do [[ "$a" == -u ]] && { echo "Downlink capacity: 90.0 Mbps"; exit 0; }; done
+echo "Uplink capacity: 50.0 Mbps"
+FAKE
+chmod +x "$T/bin/networkQuality"
+
+mkplist() { : > "$HOME/Library/LaunchAgents/$1.plist"; }
+load() { mkplist "$1"; echo 4242 > "$T/loaded/$1"; }
+printf 'test.crew2\tcrew\tcrew\ntest.db\tdb\tpause\ntest.poller\tpollers\tpause\ntest.stopped\tpollers\tpause\ntest.enc\tstream\tkeep\ntest-watch-loop\twatchers\tfreeze\n' > "$T/services.tsv"
+load test.crew; load test.crew2; load test.db; load test.poller; load test.enc; load test.unlisted
+mkplist test.stopped
+
+bash -c 'exec -a test-watch-loop bash -c "while :; do sleep 7301; done"' & W=$!
+echo "$W" > "$T/pids"; sleep 1
+
+fail=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+SM="$HERE/stream-mode"
+loaded() { [[ -f "$T/loaded/$1" ]]; }
+wstate() { ps -o state= -p "$W" | tr -d ' '; }
+snapshot() { ls "$T/loaded" | tr '\n' ' '; }
+PAUSED="$STREAM_MODE_STATE_DIR/paused.txt"
+BEFORE=$(snapshot)
+
+# crew task running -> refuse. The fake crew pid is a shell whose child is the task.
+bash -c 'sleep 7302 & wait' & CP=$!; echo "$CP" >> "$T/pids"; echo "$CP" > "$T/loaded/test.crew"; sleep 1
+"$SM" on >"$T/refuse.out" 2>&1; rc=$?
+check "on refuses while crew task runs" '[[ $rc -ne 0 ]] && grep -q "running a task" "$T/refuse.out" && loaded test.db && [[ ! -f $PAUSED ]]'
+kill "$CP" $(pgrep -P "$CP") 2>/dev/null; echo 4242 > "$T/loaded/test.crew"
+
+# run from inside the crew place's own tree -> refuse even with --force
+bash -c '"$0" on --force' "$SM" >"$T/inside.out" 2>&1 & IP=$!
+echo "$IP" > "$T/loaded/test.crew"; wait "$IP"; rc=$?
+check "on --force refuses inside the crew place" '[[ $rc -ne 0 ]] && grep -q "inside the crew work place" "$T/inside.out" && loaded test.db'
+echo 4242 > "$T/loaded/test.crew"
+
+# interrupted on: killed right after test.db's bootout, whose record must already exist
+FAKE_DIE_ON=test.db "$SM" on >/dev/null 2>&1
+check "interrupted on left test.db stopped and recorded" '! loaded test.db && grep -q "test.db" $PAUSED && loaded test.poller'
+"$SM" off >/dev/null 2>&1
+check "off after interrupted on restores what it had stopped" '[[ "$(snapshot)" == "$BEFORE" ]] && [[ ! -f $PAUSED ]]'
+
+# slow bootout: crew place stops a couple of seconds after the call returns
+FAKE_SLOW=test.crew "$SM" on >"$T/on.out" 2>&1; rc=$?
+check "on succeeds when idle, waiting out a slow bootout" '[[ $rc -eq 0 ]] && ! grep -q "still loaded" "$T/on.out"'
+check "on stopped both crew places, db, poller" '! loaded test.crew && ! loaded test.crew2 && ! loaded test.db && ! loaded test.poller'
+check "on left kept and unlisted services" 'loaded test.enc && loaded test.unlisted'
+check "on skipped the already stopped one" 'grep -q "skip test.stopped" "$T/on.out"'
+check "saved list is exactly what it stopped" '[[ "$(grep -v "^#" $PAUSED | grep -v ^proc | cut -f1,2 | sort | tr "\t\n" ": ")" == "crew:test.crew crew:test.crew2 svc:test.db svc:test.poller " ]]'
+check "watcher frozen" '[[ "$(wstate)" == T* ]]'
+PATH="$T/bin:$PATH" "$SM" status --net > "$T/status.out" 2>&1
+check "status says ON, flags unlisted, hides kept" 'grep -q "mode: ON" "$T/status.out" && grep -q "test.unlisted" "$T/status.out" && ! grep -q "test.enc" "$T/status.out"'
+check "status --net reports the upload figure" 'grep -q "upload 50.0 Mbps" "$T/status.out"'
+
+"$SM" off >/dev/null 2>&1; rc=$?
+check "off restores exactly the stopped set" '[[ $rc -eq 0 ]] && [[ "$(snapshot)" == "$BEFORE" ]] && ! loaded test.stopped'
+check "watcher continued and state cleared" '[[ "$(wstate)" != T* ]] && [[ ! -f $PAUSED ]]'
+"$SM" off 2>&1 | grep -q "already off"; check "off twice is safe" '[[ ${PIPESTATUS[1]} -eq 0 ]]'
+
+# reading: forward window; rows in system-monitor's real format, E-cores first
+nP=$(sysctl -n hw.perflevel0.logicalcpu); nE=$(sysctl -n hw.perflevel1.logicalcpu)
+H="$T/history.jsonl"
+( for i in 1 2 3 4 5 6; do
+    jq -nc --argjson e "$(date +%s)" --argjson nE "$nE" --argjson nP "$nP" \
+      '{epoch:$e, cpu:{per_core:([range(0;$nE)|100] + [range(0;$nP)|0])}}' >> "$H"; sleep 1
+  done ) >/dev/null 2>&1 &
+# a row from before the window must not count
+jq -nc --argjson e "$(( $(date +%s) - 30 ))" --argjson n $((nE + nP)) '{epoch:$e, cpu:{per_core:[range(0;$n)|50]}}' >> "$H"
+STREAM_MODE_WINDOW_SECS=3 STREAM_MODE_MONITOR_HISTORY="$H" "$SM" reading >"$T/reading.out" 2>&1
+L="$STREAM_MODE_STATE_DIR/readings.jsonl"
+check "reading appends exactly one JSON line with the mode" '[[ $(wc -l < "$L") -eq 1 && $(jq -r .mode "$L") == off ]]'
+check "reading splits busy cores into E and P over the window" '[[ $(jq -r .busy_cores "$L") == "$nE" && $(jq -r .e_busy_pct "$L") == 100 && $(jq -r .p_busy_pct "$L") == 0 ]]'
+check "reading reports starts a second and top processes" '[[ $(jq -r ".starts_per_sec | type" "$L") == number && $(jq -r ".top | length" "$L") -gt 0 ]]'
+STREAM_MODE_WINDOW_SECS=2 STREAM_MODE_MONITOR_HISTORY=/nonexistent "$SM" reading >/dev/null 2>&1
+check "reading without history falls back to top, split unavailable" '[[ $(wc -l < "$L") -eq 2 && $(tail -1 "$L" | jq -r ".p_busy_pct") == null ]]'
+exit $fail

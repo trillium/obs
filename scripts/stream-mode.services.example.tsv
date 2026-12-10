@@ -1,0 +1,17 @@
+# Generic example for stream-mode. Copy to ~/.config/obs-stream-mode/services.tsv
+# and fill in your own labels. Columns are separated by a TAB:
+#   label<TAB>group<TAB>action
+# Actions:
+#   keep    leave running (listed so status does not flag it)
+#   pause   launchd login service: bootout on, bootstrap on off
+#   freeze  label is an ERE matched against process command lines; matching
+#           processes and their children get SIGSTOP on, SIGCONT on off
+#   crew    extra crew work place to stop on and restart off
+#   leave   known and deliberately untouched (for example, broken)
+com.example.stream-encoder	stream-path	keep
+com.example.agent-tool	agent-tools	keep
+com.example.database	databases	pause
+com.example.poller	pollers	pause
+com.example.second-crew-place	crew	crew
+example-watcher-loop.*--pane	watchers	freeze
+com.example.broken-thing	dead	leave
