@@ -8,6 +8,7 @@
     "build": "vinext build",
     "start": "vinext start --port 7400 --hostname 0.0.0.0",
     "check": "biome check .",
+    "test": "node --test 'app/**/*.test.ts'",
     "fix": "biome check --fix ."
   },
   "dependencies": {
