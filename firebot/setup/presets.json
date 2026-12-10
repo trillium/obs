@@ -27,6 +27,13 @@
                 "mode": "exclusive",
                 "conditions": [
                   {
+                    "id": "2e8b2578-7ff6-563c-ab99-4296974d088d",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$obsIsConnected",
+                    "comparisonType": "is",
+                    "rightSideValue": "true"
+                  },
+                  {
                     "id": "01f010d5-e23a-5d23-a24c-02bd2a9737e3",
                     "type": "firebot:custom",
                     "leftSideValue": "$obsSceneName",
@@ -211,6 +218,13 @@
               "conditionData": {
                 "mode": "exclusive",
                 "conditions": [
+                  {
+                    "id": "76480b59-363e-5fb6-bf5b-6bb2119d84d4",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$obsIsConnected",
+                    "comparisonType": "is",
+                    "rightSideValue": "true"
+                  },
                   {
                     "id": "964c21fb-1b96-53a3-a946-220242e58a10",
                     "type": "firebot:custom",

@@ -228,6 +228,8 @@ class SetupFiles(unittest.TestCase):
 def run_conditions(conditions, values):
     """Firebot's "firebot:custom" condition (custom.js) for the comparisons the
     chat-control presets use, with $variables taken from `values`."""
+    values = {"$obsIsConnected": "true", **values}
+
     def fill(text):
         for name, value in values.items():
             text = text.replace(name, value)
@@ -312,6 +314,17 @@ class ChatControl(unittest.TestCase):
         conditions, _ = first_conditions(self.preset("Chat control: switch scene"))
         self.assertFalse(run_conditions(conditions, {
             "$presetListArg[sceneName]": "[1080p] Chat + Cam"}))
+
+    def test_nothing_runs_while_obs_is_disconnected(self):
+        # Firebot keeps the last scene name after OBS goes away, so a safe-looking
+        # name is not proof OBS is there; !goal could otherwise still act.
+        for name, args in (("Chat control: switch scene",
+                            {"$presetListArg[sceneName]": "[1080p] Chat + Cam"}),
+                           ("Chat control: set rowing goal",
+                            {"$presetListArg[metres]": "5000"})):
+            conditions, _ = first_conditions(self.preset(name))
+            self.assertFalse(run_conditions(conditions, {
+                "$obsSceneName": "[1080p] Screen Share", "$obsIsConnected": "false", **args}), name)
 
     def test_scene_preset_only_switches_to_the_three_chat_scenes(self):
         conditions, effects = first_conditions(self.preset("Chat control: switch scene"))

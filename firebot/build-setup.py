@@ -338,8 +338,11 @@ def conditional(name, conditions, then_effects, otherwise=None, mode="all"):
 
 def scene_guard_conditions(prefix):
     """All must pass. Written to fail closed: Firebot skips a condition that
-    throws, so an unreadable scene name must fail a condition by itself."""
-    conds = [condition(prefix + ":scene-readable", "$obsSceneName", "matches regex",
+    throws, so an unreadable scene name must fail a condition by itself.
+    Firebot keeps the last scene it saw after OBS disconnects, so the scene
+    name alone cannot show that OBS is gone: check the connection too."""
+    conds = [condition(prefix + ":obs-connected", "$obsIsConnected", "is", "true"),
+             condition(prefix + ":scene-readable", "$obsSceneName", "matches regex",
                        r"^(?!unknown\b)[^\x24]")]
     for word in GUARDED_SCENE_WORDS:
         conds.append(condition(prefix + ":not-" + word, "$obsSceneName",
