@@ -14,32 +14,24 @@ export async function GET() {
 
 // Firebot sends viewer text in the query string (URL-encoded with
 // $encodeForUrl), because a quote in a chat message would break a JSON body.
-// A JSON body works too and wins where both name a field.
 export async function POST(request: Request) {
-	const params = new URL(request.url).searchParams;
-	let body: Partial<ApiRequest> = {};
-	if (request.headers.get("content-type")?.includes("json")) {
-		try {
-			body = await request.json();
-		} catch {
-			return Response.json(
-				{ error: "Body is not valid JSON" },
-				{ status: 400 },
-			);
-		}
+	// A web page can send a body-less cross-origin POST without a preflight;
+	// Firebot and curl send no Origin header, a browser always does.
+	const origin = request.headers.get("origin");
+	const host = request.headers.get("host") ?? new URL(request.url).host;
+	if (origin && (!URL.canParse(origin) || new URL(origin).host !== host)) {
+		return Response.json(
+			{ error: "Cross-origin request refused" },
+			{ status: 403 },
+		);
 	}
-	const field = (key: keyof ApiRequest) => {
-		const fromBody = body[key];
-		return typeof fromBody === "string"
-			? fromBody
-			: (params.get(key) ?? undefined);
-	};
+	const params = new URL(request.url).searchParams;
 	const req: ApiRequest = {
-		action: field("action") ?? "",
-		user: field("user"),
-		name: field("name"),
-		color: field("color"),
-		text: field("text"),
+		action: params.get("action") ?? "",
+		user: params.get("user") ?? undefined,
+		name: params.get("name") ?? undefined,
+		color: params.get("color") ?? undefined,
+		text: params.get("text") ?? undefined,
 	};
 
 	const now = Date.now();

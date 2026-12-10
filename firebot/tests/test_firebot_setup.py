@@ -180,6 +180,8 @@ class SetupFiles(unittest.TestCase):
     def test_cowork_viewer_text_is_url_encoded_not_pasted_into_json(self):
         (command, urls), = [v for k, v in self.cowork_calls().items() if k == "task"]
         self.assertIn("text=$encodeForUrl[$arg[all]]", urls[0])
+        # Intent: usernames show in their chat colors; the # must be encoded.
+        self.assertIn("color=$encodeForUrl[$chatUserColor]", urls[0])
         self.assertIn("user=$encodeForUrl[$username]", urls[0])
         for n in walk(command):
             if isinstance(n, dict) and n.get("type") == "firebot:http-request":

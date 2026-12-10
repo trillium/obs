@@ -40,7 +40,7 @@ the script that imports them. Nothing here holds a token or key.
   when the bridge is silent or the erg is not linked, and that the feed is not
   reachable when the bridge is down.
 - **Timer** runs only while live (`onlyWhenLive`), so it never posts offline.
-- Commands have a 10-15 second shared cooldown and a 30 second per-viewer one.
+- Commands have a 10-15 second shared cooldown and a 30 second per-viewer one, except the co-working commands: 0-2 seconds shared and 0-10 seconds per viewer.
 
 ## Co-working
 
@@ -58,9 +58,9 @@ the control center must run on the same machine as Firebot.
   an empty list and no sprint carried over.
 - Viewer text is sent URL-encoded in the query string (`$encodeForUrl`), and
   the API's one-line answer (`format=text`) is posted back to chat.
-- Names use the color the API is given (`color=#rrggbb`); Firebot 5.66.7 has
-  no chat-color variable, so the commands send none and a name gets a fixed
-  color derived from the login.
+- `!task` sends the viewer's chat color (`$chatUserColor`, URL-encoded);
+  Firebot fills in a color for viewers who never picked one. A call with no
+  color, such as curl, gets a fixed color derived from the login.
 - The API does not check who is calling: it listens on the local network, so
   the mod-only rule is Firebot's. Do not expose port 7400 beyond the tailnet.
 

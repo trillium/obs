@@ -1,5 +1,5 @@
 // Intent: the co-working timer is 50 minutes of work then 10 of break, driven
-// by !timer start|pause|stop for the captain and mods; the chat task list takes
+// by !timer start|pause|stop for the streamer and mods; the chat task list takes
 // !task, !done, !drop, !mytask and !clear, holds at most 10 rows and is cleared
 // at stream start. Time is passed in as a number, so no test waits.
 import assert from "node:assert/strict";
@@ -129,6 +129,15 @@ test("stop ends the sprint and a new start begins a fresh work phase", () => {
 		endsAt: T0 + 62 * MIN,
 		sprints: 0,
 	});
+});
+
+test("a new sprint counts its own finished work phases, not the stream's total", () => {
+	let s = run(emptyState(), "start", T0).state;
+	const first = run(s, "stop", T0 + 55 * MIN);
+	assert.match(first.reply, /after 1 finished work phase\./);
+	s = run(first.state, "start", T0 + 60 * MIN).state;
+	const second = run(s, "stop", T0 + 70 * MIN);
+	assert.match(second.reply, /after 0 finished work phases\./);
 });
 
 test("start while running, pause while idle and stop while idle change nothing", () => {
@@ -284,6 +293,27 @@ test("/api/cowork: Firebot's query-string POST runs a command and GET returns th
 		assert.equal(state.tasks[0].text, 'say "hi" & go');
 		assert.equal(state.timer.status, "running");
 		assert.equal(state.timer.phase, "work");
+
+		const post2 = (headers: Record<string, string>) =>
+			POST(
+				new Request("http://localhost:7400/api/cowork?action=clear", {
+					method: "POST",
+					headers: { host: "localhost:7400", ...headers },
+				}),
+			);
+		assert.equal((await post2({ origin: "https://evil.example" })).status, 403);
+		assert.equal((await post2({ origin: "not a url" })).status, 403);
+		assert.equal(
+			(await (await GET()).json()).tasks.length,
+			1,
+			"refused calls changed nothing",
+		);
+		assert.equal(
+			(await post2({ origin: "http://localhost:7400" })).status,
+			200,
+		);
+		const after = await (await GET()).json();
+		assert.equal(after.tasks.length, 0, "the same-origin clear ran");
 
 		const bad = await POST(
 			new Request("http://localhost/api/cowork?action=nope", {

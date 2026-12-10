@@ -9,7 +9,7 @@ export type Phase = "work" | "break";
 
 /** `idle` shows nothing; `running` and `paused` both count as a sprint in progress. */
 export type TimerState =
-	| { status: "idle"; sprints: number }
+	| { status: "idle" }
 	| {
 			status: "running";
 			phase: Phase;
@@ -37,7 +37,7 @@ export interface CoworkState {
 }
 
 export function emptyState(): CoworkState {
-	return { timer: { status: "idle", sprints: 0 }, tasks: [] };
+	return { timer: { status: "idle" }, tasks: [] };
 }
 
 export function phaseMs(phase: Phase): number {
@@ -105,7 +105,7 @@ export function timerAction(
 				status: "running",
 				phase: "work",
 				endsAt: now + WORK_MS,
-				sprints: timer.sprints,
+				sprints: 0,
 			}),
 			reply: "Sprint started: 50 minutes of work, then a 10 minute break.",
 		};
@@ -136,7 +136,7 @@ export function timerAction(
 		return { state: withTimer(timer), reply: "No sprint is running." };
 	}
 	return {
-		state: withTimer({ status: "idle", sprints: timer.sprints }),
+		state: withTimer({ status: "idle" }),
 		reply: `Sprint stopped after ${timer.sprints} finished work ${timer.sprints === 1 ? "phase" : "phases"}.`,
 	};
 }
@@ -144,9 +144,9 @@ export function timerAction(
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
 /**
- * Twitch gives a viewer who never picked a color one of its own defaults,
- * which the chat message carries. Without one here, a fixed palette keyed on
- * the login keeps a name the same color all stream.
+ * Firebot passes the chat message's color (`$chatUserColor`), including the
+ * one it picks for a viewer who never chose. A call without a valid color,
+ * such as curl, gets a fixed palette color keyed on the login.
  */
 const FALLBACK_COLORS = [
 	"#ff4a4a",
@@ -254,19 +254,6 @@ export function taskAction(
 export function resetForStream(): Outcome {
 	return { state: emptyState(), reply: "Co-working reset for the new stream." };
 }
-
-export const API_ACTIONS = [
-	"start",
-	"pause",
-	"stop",
-	"task",
-	"done",
-	"drop",
-	"mytask",
-	"clear",
-	"reset",
-] as const;
-export type ApiAction = (typeof API_ACTIONS)[number];
 
 export interface ApiRequest {
 	action: string;

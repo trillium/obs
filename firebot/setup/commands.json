@@ -459,7 +459,7 @@
             "id": "53bd5d49-52e2-5e64-b31f-0a9594d04378",
             "type": "firebot:http-request",
             "active": true,
-            "url": "http://localhost:7400/api/cowork?action=task&user=$encodeForUrl[$username]&name=$encodeForUrl[$userDisplayName]&text=$encodeForUrl[$arg[all]]&format=text",
+            "url": "http://localhost:7400/api/cowork?action=task&user=$encodeForUrl[$username]&name=$encodeForUrl[$userDisplayName]&color=$encodeForUrl[$chatUserColor]&text=$encodeForUrl[$arg[all]]&format=text",
             "method": "POST",
             "body": "",
             "headers": [],

@@ -264,7 +264,7 @@ def cowork_commands():
     return [
         timer,
         custom_command("task", "!task", "Adds or replaces your co-working task",
-                       cowork_effects("task", "action=task&%s&text=$encodeForUrl[$arg[all]]" % VIEWER),
+                       cowork_effects("task", "action=task&%s&color=$encodeForUrl[$chatUserColor]&text=$encodeForUrl[$arg[all]]" % VIEWER),
                        user_cooldown=5, global_cooldown=0),
         custom_command("done", "!done", "Finishes your co-working task",
                        cowork_effects("done", "action=done&" + VIEWER),

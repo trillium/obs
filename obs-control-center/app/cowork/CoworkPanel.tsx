@@ -3,16 +3,13 @@
 import { useEffect, useState } from "react";
 import { useCowork } from "../hooks/useCowork";
 import { useIsObs } from "../hooks/useObs";
-import { formatClock, MAX_TASKS } from "../lib/cowork";
+import { formatClock, type TimerState } from "../lib/cowork";
 
 function Timer({
 	timer,
 	skew,
 }: {
-	timer: Exclude<
-		NonNullable<ReturnType<typeof useCowork>["data"]>["timer"],
-		{ status: "idle" }
-	>;
+	timer: Exclude<TimerState, { status: "idle" }>;
 	skew: number;
 }) {
 	const [now, setNow] = useState(() => Date.now() + skew);
@@ -57,7 +54,7 @@ export function CoworkPanel() {
 			{timer.status !== "idle" && <Timer timer={timer} skew={skew} />}
 			{tasks.length > 0 && (
 				<ul className="rounded-lg border border-white/10 bg-black/60 px-4 py-3">
-					{tasks.slice(0, MAX_TASKS).map((t) => (
+					{tasks.map((t) => (
 						<li key={t.user} className="truncate text-lg leading-7">
 							<span className="font-bold" style={{ color: t.color }}>
 								{t.name}
