@@ -54,10 +54,12 @@ stream-mode reading [--minutes N]  # busy cores, P/E split, process starts a sec
   signal, noise and MCS, warning below -67 dBm. `--net` adds a
   `networkQuality` upload test (`-d`, which skips the download half).
 - `reading` measures one forward window of N minutes (default 1): `top` for
-  the top processes and total busy cores, the PID counter for process starts a
-  second, and, when system-monitor's `~/code/system-monitor/data/history.jsonl`
-  (one `{"epoch": ..., "cpu": {"per_core": [...]}}` row a second, E-cores
-  first) has rows in that window, the P-core/E-core split. Each run appends one
+  the top processes, the PID counter for process starts a second, and `top`'s
+  idle figure for the busy cores, unless system-monitor's
+  `~/code/system-monitor/data/history.jsonl` (one
+  `{"epoch": ..., "cpu": {"per_core": [...]}}` row a second, E-cores first) has
+  rows in that window: then the busy cores and the P-core/E-core split both come
+  from the history. Each run appends one
   JSON line, with the mode, to `~/.local/state/obs-stream-mode/readings.jsonl`.
 - `off` bootstraps each paused job, so a `pause` job with `RunAtLoad` runs once
   at `off`; mark only jobs that are safe to run at load. Run `on` from a normal
