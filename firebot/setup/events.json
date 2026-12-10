@@ -26,7 +26,10 @@
             "exitDuration": "1",
             "overlayInstance": "Stream 1080p"
           }
-        ]
+        ],
+        "queue": "afd09492-b275-5e77-8abf-0d2515820f8e",
+        "queueDuration": 10,
+        "queuePriority": "none"
       }
     },
     {
@@ -55,7 +58,10 @@
             "exitDuration": "1",
             "overlayInstance": "Stream 1080p"
           }
-        ]
+        ],
+        "queue": "afd09492-b275-5e77-8abf-0d2515820f8e",
+        "queueDuration": 10,
+        "queuePriority": "high"
       }
     },
     {
@@ -84,7 +90,10 @@
             "exitDuration": "1",
             "overlayInstance": "Stream 1080p"
           }
-        ]
+        ],
+        "queue": "afd09492-b275-5e77-8abf-0d2515820f8e",
+        "queueDuration": 10,
+        "queuePriority": "none"
       }
     },
     {
@@ -113,7 +122,10 @@
             "exitDuration": "1",
             "overlayInstance": "Stream 1080p"
           }
-        ]
+        ],
+        "queue": "afd09492-b275-5e77-8abf-0d2515820f8e",
+        "queueDuration": 10,
+        "queuePriority": "none"
       }
     },
     {
@@ -142,7 +154,10 @@
             "exitDuration": "1",
             "overlayInstance": "Stream 1080p"
           }
-        ]
+        ],
+        "queue": "afd09492-b275-5e77-8abf-0d2515820f8e",
+        "queueDuration": 10,
+        "queuePriority": "none"
       }
     },
     {
@@ -171,7 +186,10 @@
             "exitDuration": "1",
             "overlayInstance": "Stream 1080p"
           }
-        ]
+        ],
+        "queue": "afd09492-b275-5e77-8abf-0d2515820f8e",
+        "queueDuration": 10,
+        "queuePriority": "none"
       }
     }
   ]

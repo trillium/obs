@@ -124,6 +124,24 @@ ALERTS = [
 ]
 
 
+# Banners share one spot, so every alert runs through this queue: each waits
+# its turn and shows in full. "custom" mode makes each list say how long the
+# queue holds before the next one: 8 s on screen plus 1 s fade in and out.
+ALERT_QUEUE_ID = uid("effect-queue:alerts")
+ALERT_SLOT_SECONDS = 10
+
+
+def build_effect_queues():
+    return {ALERT_QUEUE_ID: {
+        "id": ALERT_QUEUE_ID,
+        "name": "Stream alerts",
+        "mode": "custom",
+        "active": True,
+        "runEffectsImmediatelyWhenPaused": False,
+        "sortTags": [],
+    }}
+
+
 def build_events():
     events = []
     for event_id, active, name, kicker, accent, headline, detail in ALERTS:
@@ -133,8 +151,15 @@ def build_events():
             "active": active,
             "sourceId": "twitch",
             "eventId": event_id,
-            "effects": effect_list("event:" + name,
-                                   [alert_effect(name, kicker, accent, headline, detail)]),
+            "effects": {
+                **effect_list("event:" + name,
+                              [alert_effect(name, kicker, accent, headline, detail)]),
+                "queue": ALERT_QUEUE_ID,
+                "queueDuration": ALERT_SLOT_SECONDS,
+                # A raid is the alert that matters most: it goes ahead of
+                # waiting follows.
+                "queuePriority": "high" if name == "raid" else "none",
+            },
         })
     return {"mainEvents": events}
 
@@ -316,6 +341,7 @@ def build_all():
         "settings.json": build_settings(),
         "commands.json": build_commands(),
         "events.json": build_events(),
+        "effectqueues.json": build_effect_queues(),
         "timers.json": build_timers(),
         "counters.json": build_counters(),
     }

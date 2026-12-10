@@ -137,6 +137,7 @@ def build_plan(profile, no_chat, home):
     specs = [
         ("commands.json", profile / "chat/commands.json", {}, merge_commands),
         ("events.json", profile / "events/events.json", {}, merge_events),
+        ("effectqueues.json", profile / "effects/effectqueues.json", {}, merge_by_id),
         ("timers.json", profile / "timers.json", {}, merge_by_id),
         ("counters.json", profile / "counters/counters.json", {}, merge_counters),
         ("settings.json", profile / "settings.json", {}, merge_settings),

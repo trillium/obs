@@ -104,6 +104,21 @@ class SetupFiles(unittest.TestCase):
             self.assertEqual(effect["type"], "firebot:html")
             self.assertEqual(effect["overlayInstance"], "Stream 1080p")
 
+    def test_every_alert_waits_its_turn_in_one_queue_that_outlasts_the_banner(self):
+        # Alerts share one screen spot; Firebot runs a list through a queue
+        # only when the list names a queue that exists (effect-runner.js).
+        (queue,) = read("effectqueues.json").values()
+        self.assertEqual(queue["mode"], "custom")  # lists set their own hold time
+        events = read("events.json")["mainEvents"]
+        self.assertEqual(len(events), 6)
+        for event in events:
+            (effect,) = event["effects"]["list"]
+            self.assertEqual(event["effects"]["queue"], queue["id"])
+            # 1 s fade in + banner length + 1 s fade out
+            self.assertGreaterEqual(event["effects"]["queueDuration"], effect["length"] + 2)
+        raid = next(e for e in events if e["eventId"] == "raid")
+        self.assertEqual(raid["effects"]["queuePriority"], "high")
+
     def test_counter_carries_effect_lists_firebot_runs_on_update(self):
         # Seen live on Firebot 5.66.7: without these the counter update threw
         # "Cannot read properties of undefined (reading 'runMode')".
@@ -213,6 +228,12 @@ class Installer(unittest.TestCase):
         self.assertEqual(len(cmds), 7)
         self.assertFalse(self.lock.exists())
         self.assertTrue(self.dest.exists())
+
+    def test_import_writes_the_alert_queue_the_events_name(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        (queue,) = json.loads((self.profile / "effects/effectqueues.json").read_text()).values()
+        events = json.loads((self.profile / "events/events.json").read_text())["mainEvents"]
+        self.assertEqual({e["effects"]["queue"] for e in events}, {queue["id"]})
 
     def test_second_import_changes_nothing_and_keeps_counter_value(self):
         self.run_install()

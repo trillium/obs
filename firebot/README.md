@@ -7,6 +7,7 @@ the script that imports them. Nothing here holds a token or key.
 | --- | --- |
 | `setup/commands.json` | Custom commands `!commands`, `!socials`, `!discord`, `!lurk`, `!rowing`, `!voice`, and an override that turns Firebot's own `!commands` off |
 | `setup/events.json` | Overlay alerts for follow, raid, sub, gift (community and single) and cheer |
+| `setup/effectqueues.json` | One effect queue that runs the alerts one after another, so banners never cover each other |
 | `setup/timers.json` | One timer: every 20 minutes, after at least 10 chat lines, rotates `!socials` and `!commands` |
 | `setup/counters.json` | The counter that remembers which one the timer posted last |
 | `setup/settings.json` | Switches overlay instances on so alerts reach the `Stream 1080p` overlay |
@@ -19,7 +20,8 @@ the script that imports them. Nothing here holds a token or key.
 
 ## What each piece does
 
-- **Alerts** show for 8 seconds as a banner at the top of the `Stream 1080p`
+- **Alerts** go through one queue, so each shows in full before the next
+  starts (a raid goes ahead of waiting follows). Each shows for 8 seconds as a banner at the top of the `Stream 1080p`
   overlay (x 380 to 1540, y 40 to 170), clear of the side chat panel. Follow
   and raid are on. Sub, gift and cheer are built but switched **off**: Twitch
   sends those events only to Affiliates. When the channel becomes an
