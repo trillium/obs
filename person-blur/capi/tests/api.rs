@@ -162,10 +162,8 @@ fn a_frame_that_is_not_a_model_size_is_refused_with_a_message() {
     unsafe { pb_destroy(handle) };
 }
 
-// Review of the first version: with every_n_frames above 1 the filter's skipped frames never
-// reached the handle, so the mask froze after the first frame. A caller that follows the header
-// (push when wanted, skip when not) must see the model run on every nth frame and the smoothed
-// mask keep moving in between.
+// A caller that follows the header (push when wanted, skip when not) must see the model run on
+// every nth frame and the smoothed mask keep moving in between.
 #[test]
 #[ignore = "needs assets from scripts/fetch-assets.sh"]
 fn a_caller_that_skips_unwanted_frames_keeps_the_mask_updating_every_nth_frame() {
@@ -213,12 +211,7 @@ fn a_skip_before_any_frame_is_refused_and_levers_change_in_place() {
     let mut cfg = pb_default_config();
     cfg.long_side = 128;
     assert_eq!(unsafe { pb_set_config(handle, &cfg, err.as_mut_ptr(), err.len()) }, 0);
-    let (_, small) = {
-        let f = Decoder::open(&asset("speaker-720p30.mp4")).unwrap().next_frame().unwrap().unwrap();
-        let (w, h) = segmentation_size(f.width, f.height, 128);
-        assert_eq!((w, h), (128, 80));
-        (0, vec![128u8; w * h * 4])
-    };
+    let small = vec![128u8; 128 * 80 * 4];
     assert_eq!(unsafe { pb_push_frame(handle, small.as_ptr(), 128, 80, err.as_mut_ptr(), err.len()) }, 0);
     let _ = read(handle, 128, 80);
 
@@ -227,5 +220,6 @@ fn a_skip_before_any_frame_is_refused_and_levers_change_in_place() {
     assert_eq!(unsafe { pb_set_config(handle, &cfg, err.as_mut_ptr(), err.len()) }, -1);
     let msg = unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy().into_owned();
     assert!(msg.contains("multiple of 16"), "message: {msg}");
+    assert_eq!(unsafe { pb_push_frame(handle, small.as_ptr(), 128, 80, err.as_mut_ptr(), err.len()) }, 0);
     unsafe { pb_destroy(handle) };
 }

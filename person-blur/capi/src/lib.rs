@@ -175,6 +175,9 @@ fn advance(h: &PbHandle, rgba: Option<(&[u8], usize, usize)>) -> Result<()> {
             p.latest = Some(p.segmenter.segment(&rgb, width, height)?);
         }
     } else if p.latest.is_none() || p.frame_index % p.every_n == 0 {
+        // A lever change can make this frame due after a running frame stored an older answer;
+        // saying so keeps the caller's next call a push instead of a refused skip forever.
+        h.wants.store(true, std::sync::atomic::Ordering::Relaxed);
         bail!("this frame runs the model and needs a frame");
     }
     let latest = p.latest.clone().expect("segmented or earlier");
@@ -255,5 +258,36 @@ pub unsafe extern "C" fn pb_read_mask(handle: *const PbHandle, out: *mut f32, le
 pub unsafe extern "C" fn pb_destroy(handle: *mut PbHandle) {
     if !handle.is_null() {
         drop(Box::from_raw(handle));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CString;
+    use std::sync::atomic::Ordering;
+
+    // A frame already running when pb_set_config arrives stores its wants answer from the old
+    // every_n after the config's own `true`. The pending lever is staged by hand here, with wants
+    // left false, to stand in for that overwrite.
+    #[test]
+    #[ignore = "needs assets from scripts/fetch-assets.sh"]
+    fn a_refused_skip_leaves_the_next_call_a_push() {
+        let model = CString::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/selfie_segmentation_landscape.onnx")).unwrap();
+        let mut cfg = pb_default_config();
+        cfg.every_n_frames = 3;
+        let mut err = [0 as c_char; 128];
+        let h = unsafe { pb_create(&cfg, model.as_ptr(), err.as_mut_ptr(), err.len()) };
+        assert!(!h.is_null());
+        let rgba = vec![100u8; 256 * 144 * 4];
+        assert_eq!(unsafe { pb_push_frame(h, rgba.as_ptr(), 256, 144, err.as_mut_ptr(), err.len()) }, 0);
+        let handle = unsafe { &*h };
+        assert!(!handle.wants.load(Ordering::Relaxed));
+        cfg.every_n_frames = 1;
+        *handle.pending.lock().unwrap() = Some(cfg);
+        assert_eq!(unsafe { pb_skip_frame(h, err.as_mut_ptr(), err.len()) }, -1);
+        assert!(handle.wants.load(Ordering::Relaxed), "a refused skip left the handle not wanting a frame");
+        assert_eq!(unsafe { pb_push_frame(h, rgba.as_ptr(), 256, 144, err.as_mut_ptr(), err.len()) }, 0);
+        unsafe { pb_destroy(h) };
     }
 }

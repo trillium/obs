@@ -28,7 +28,7 @@ The harness reads power through [`macmon`](https://github.com/vladkens/macmon) w
 The wgpu backend, the demo and the harness sit behind the default-on `wgpu-backend` feature.
 `--no-default-features` builds the model, mask maths and CPU backend without wgpu. The
 `capi` crate builds on that: a static library with the C API in `capi/include/person_blur.h`
-(create from config and model path, push a model-size RGBA frame, read the smoothed and
+(create from config and model path, push a model-size RGBA frame or skip one the model does not run on, change levers in place, read the smoothed and
 edge-softened mask pair, destroy), used by the OBS filter in [`../obs-person-blur`](../obs-person-blur).
 
 ## Demo
