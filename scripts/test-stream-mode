@@ -1,0 +1,89 @@
+#!/bin/bash
+# Behavior test for stream-mode against a stand-in launchctl and real processes.
+# Intent: the on/off contract in the task that added stream-mode: refuse while
+# crew work runs, stop only what is loaded, save exactly that, restore exactly
+# that, and make off safe twice and after an interrupted on.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+T="$(mktemp -d)"
+trap 'for p in $(cat "$T"/pids 2>/dev/null); do pkill -P $p 2>/dev/null; kill $p 2>/dev/null; done; rm -rf "$T"' EXIT
+export HOME="$T/home"
+mkdir -p "$HOME/Library/LaunchAgents" "$T/loaded"
+export STREAM_MODE_STATE_DIR="$T/state" STREAM_MODE_CONFIG="$T/services.tsv"
+export STREAM_MODE_LAUNCHCTL="$T/launchctl" STREAM_MODE_CREW_LABEL=test.crew
+export STREAM_MODE_TASK_PATTERN='sleep 7302'
+export FAKE_LOADED="$T/loaded" FAKE_HOME="$HOME"
+
+cat > "$T/launchctl" <<'FAKE'
+#!/bin/bash
+d="$FAKE_LOADED"
+case "$1" in
+  print)    [[ -f "$d/${2##*/}" ]] ;;
+  list)     if [[ -n "${2:-}" ]]; then [[ -f "$d/$2" ]] && echo "	\"PID\" = $(cat "$d/$2");"
+            else echo "PID Status Label"; for f in "$d"/*; do [[ -f $f ]] && echo "$(cat $f)	0	$(basename $f)"; done; echo "-	0	com.apple.foo"; fi ;;
+  bootout)  rm -f "$d/${2##*/}" ;;
+  bootstrap) l=$(basename "$3" .plist); echo $$ > "$d/$l" ;;
+esac
+FAKE
+chmod +x "$T/launchctl"
+
+mkplist() { : > "$HOME/Library/LaunchAgents/$1.plist"; }
+load() { mkplist "$1"; echo 4242 > "$T/loaded/$1"; }
+printf 'test.crew\tcrew\tcrew\ntest.db\tdb\tpause\ntest.poller\tpollers\tpause\ntest.stopped\tpollers\tpause\ntest.enc\tstream\tkeep\ntest-watch-loop\twatchers\tfreeze\n' > "$T/services.tsv"
+load test.crew; load test.db; load test.poller; load test.enc; load test.unlisted
+mkplist test.stopped
+
+# Watcher stand-in: a bash loop named test-watch-loop with a sleep child.
+bash -c 'exec -a test-watch-loop bash -c "while :; do sleep 7301; done"' & W=$!
+echo "$W" > "$T/pids"; sleep 1
+
+fail=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+SM="$HERE/stream-mode"
+loaded() { [[ -f "$T/loaded/$1" ]]; }
+wstate() { ps -o state= -p "$W" | tr -d ' '; }
+
+# crew task running -> refuse
+# The fake crew service pid is a shell whose child is the stand-in task.
+bash -c 'sleep 7302 & wait' & CP=$!; echo "$CP" > "$T/loaded/test.crew"; echo "$CP" >> "$T/pids"; sleep 1
+"$SM" on >"$T/refuse.out" 2>&1; rc=$?
+check "on refuses while crew task runs" '[[ $rc -ne 0 ]] && grep -q Refusing "$T/refuse.out" && loaded test.db && [[ ! -f $STREAM_MODE_STATE_DIR/paused.txt ]]'
+kill "$CP" $(pgrep -P "$CP") 2>/dev/null; echo 4242 > "$T/loaded/test.crew"
+
+"$SM" on >"$T/on.out" 2>&1; rc=$?
+check "on succeeds when idle" '[[ $rc -eq 0 ]]'
+check "on stopped crew, db, poller" '! loaded test.crew && ! loaded test.db && ! loaded test.poller'
+check "on left kept and unlisted services" 'loaded test.enc && loaded test.unlisted'
+check "on skipped the already stopped one" 'grep -q "skip test.stopped" "$T/on.out"'
+check "saved list is exactly what it stopped" '[[ "$(grep -v "^#" $STREAM_MODE_STATE_DIR/paused.txt | grep -v ^proc | cut -f1,2 | tr "\t\n" ": ")" == "crew:test.crew svc:test.db svc:test.poller " ]]'
+check "watcher frozen" '[[ "$(wstate)" == T* ]]'
+"$SM" status > "$T/status.out" 2>&1
+check "status says ON and flags unlisted service" 'grep -q "mode: ON" "$T/status.out" && grep -q "test.unlisted" "$T/status.out" && ! grep -q "test.enc" "$T/status.out"'
+
+"$SM" off >/dev/null 2>&1; rc=$?
+check "off succeeds" '[[ $rc -eq 0 ]]'
+check "off restored crew, db, poller" 'loaded test.crew && loaded test.db && loaded test.poller'
+check "off did not start the one that was already stopped" '! loaded test.stopped'
+check "watcher continued" '[[ "$(wstate)" != T* ]]'
+check "state cleared" '[[ ! -f $STREAM_MODE_STATE_DIR/paused.txt ]]'
+"$SM" off 2>&1 | grep -q "already off"; check "off twice is safe" '[[ ${PIPESTATUS[1]} -eq 0 ]]'
+
+# interrupted on: only the db was stopped and recorded
+printf '# partial\nsvc\ttest.db\t%s\n' "$HOME/Library/LaunchAgents/test.db.plist" > "$STREAM_MODE_STATE_DIR/paused.txt"
+rm -f "$T/loaded/test.db"
+"$SM" off >/dev/null 2>&1
+check "off after interrupted on restores the recorded one only" 'loaded test.db && [[ ! -f $STREAM_MODE_STATE_DIR/paused.txt ]]'
+
+# reading from system-monitor history: E-cores pegged, P-cores idle (E-cores listed first).
+nP=$(sysctl -n hw.perflevel0.logicalcpu); nE=$(sysctl -n hw.perflevel1.logicalcpu)
+now=$(date +%s); H="$T/history.jsonl"
+for i in 1 2 3; do
+  jq -nc --argjson ts $((now - i)) --argjson nE "$nE" --argjson nP "$nP" \
+    '{ts:$ts, cores: ([range(0;$nE)|100] + [range(0;$nP)|0])}' >> "$H"
+done
+STREAM_MODE_MONITOR_HISTORY="$H" "$SM" reading --minutes 1 >"$T/reading.out" 2>&1
+L="$STREAM_MODE_STATE_DIR/readings.jsonl"
+check "reading appends exactly one JSON line with the mode" '[[ $(wc -l < "$L") -eq 1 && $(jq -r .mode "$L") == off ]]'
+check "reading splits busy cores into E and P" '[[ $(jq -r .busy_cores "$L") == "$nE" && $(jq -r .e_busy_pct "$L") == 100 && $(jq -r .p_busy_pct "$L") == 0 ]]'
+check "reading reports process starts a second" '[[ $(jq -r ".starts_per_sec | type" "$L") == number ]]'
+exit $fail

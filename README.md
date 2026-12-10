@@ -8,7 +8,7 @@ Streaming tools, scenes, overlays, and utilities for dual-streaming to YouTube a
 obs/
 ├── go-live.py          # Post go-live announcements (Bluesky, Twitter, Discord)
 ├── PRE-STREAM.md       # Pre-stream checklist (grow over time)
-├── scripts/            # Local CLI tools (imessage toggle, etc.)
+├── scripts/            # Local CLI tools (imessage toggle, stream-mode, etc.)
 ├── obs-listener/       # OBS WebSocket listener (Next.js app)
 ├── overlays/           # HTML overlays (starting-soon, be-right-back)
 ├── profiles/           # OBS profiles
@@ -31,6 +31,38 @@ imessage status   # Check if imagent is running
 Installed to `~/bin/imessage` via symlink.
 
 **How it works:** `launchctl bootout` fully unregisters the daemon so launchd won't respawn it (on crash, Mach port lookup, or distributed notification). `launchctl bootstrap` brings it back.
+
+### `stream-mode` — Lean the MacBook Down for a Stream
+
+Pauses background services before going live and resumes them afterwards, so the
+machine spends its cores on OBS instead of on short-lived processes.
+
+```bash
+stream-mode on [--force] [--net]   # pause what the service list marks; save exactly what it stopped
+stream-mode off                    # resume exactly the saved list; safe to run twice
+stream-mode status [--net]         # mode, paused list, crew place, network, unlisted services
+stream-mode reading [--minutes N]  # busy cores, P/E split, process starts a second, top processes
+```
+
+- `on` refuses while the crew work place is running a task (override with
+  `--force`), stops it, boots out each `pause` login service that is loaded
+  (skipping stopped ones), and `SIGSTOP`s the process trees matching each
+  `freeze` pattern (herdr pane watchers and their children). It writes each
+  item to `~/.local/state/obs-stream-mode/paused.txt` *before* stopping it, so
+  `off` also recovers an interrupted `on`.
+- `on` and `status` print a network line: wired or Wi-Fi, and on Wi-Fi the
+  signal, noise and MCS, warning below -67 dBm. `--net` adds a
+  `networkQuality` upload test.
+- `reading` uses system-monitor's per-second history when present (JSON lines
+  `{"ts": epoch, "cores": [busy % per core]}`, E-cores first unless
+  `STREAM_MODE_CORE_ORDER=p-first`), else samples `top` for the window. The
+  process-start rate comes from how far the PID counter moves. Each run appends
+  one JSON line, with the mode, to `~/.local/state/obs-stream-mode/readings.jsonl`.
+- The real service list is private and lives only on the MacBook at
+  `~/.config/obs-stream-mode/services.tsv` (label, group, action). Copy
+  `scripts/stream-mode.services.example.tsv` to start one.
+- `scripts/test-stream-mode` runs `on`/`off`/`reading` against a stand-in
+  `launchctl`.
 
 ### `feed-doctor` — Rowing Overlay Triage
 
