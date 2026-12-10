@@ -59,6 +59,7 @@ the render thread at the cost of a mask that trails by a frame or more.
 ```sh
 obs-person-blur/scripts/check.sh stills /path/to/OBS.app   # plugin vs the crate's CPU backend
 obs-person-blur/scripts/check.sh bench  /path/to/OBS.app   # OBS render time, 1080p clip
+obs-person-blur/scripts/check.sh live   /path/to/OBS.app   # moving source, settings changed mid-run, source drawn twice, filter removed
 ```
 
 Both run through `harness/pb-harness.c`, a headless libobs program using the OBS release's own

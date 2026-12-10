@@ -1,13 +1,14 @@
 #!/bin/sh
 # Checks the built bundle against a real OBS release's libobs (OpenGL), headless.
 #   check.sh stills OBS.app    stills 90 and 390 of the test clip: plugin output vs the crate's CPU backend
+#   check.sh live OBS.app      the clip through a media source: mask follows the speaker, settings change mid-run, filter removed
 #   check.sh bench OBS.app     OBS frame render time with the filter off and on, on a 1080p copy of the clip
 # Needs dist/person-blur.plugin (build-bundle.sh), person-blur/assets (fetch-assets.sh) and ffmpeg.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 root=$(dirname "$here")
-mode=${1:?usage: check.sh stills|bench OBS.app}
-obs_app=${2:?usage: check.sh stills|bench OBS.app}
+mode=${1:?usage: check.sh stills|bench|live OBS.app}
+obs_app=${2:?usage: check.sh stills|bench|live OBS.app}
 plugin="$here/dist/person-blur.plugin"
 assets="$root/person-blur/assets"
 work="$here/build/check"
@@ -45,6 +46,14 @@ bench)
   harness bench --input "$clip" --width 1920 --height 1080 --seconds 20 --no-filter | grep bench
   harness bench --input "$clip" --width 1920 --height 1080 --seconds 20 | grep bench
   harness bench --input "$clip" --width 1920 --height 1080 --seconds 20 --set mask_timing=1 | grep bench
+  ;;
+live)
+  clip="$assets/speaker-720p30.mp4"
+  for variant in "" "--set every_n_frames=2" "--set every_n_frames=2 --set mask_timing=1" "--items 2"; do
+    echo "== live $variant"
+    # shellcheck disable=SC2086
+    harness live --input "$clip" --set debug_view=2 $variant | grep -E '^(captures|change|filter removed|live|FAIL)'
+  done
   ;;
 *) echo "unknown mode $mode" >&2; exit 1 ;;
 esac
