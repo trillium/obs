@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Install the zoom script and the transition defaults into an OBS scene collection.
+
+Run with OBS quit and the stream-edit lock held (~/.local/state/stream-edits.lock):
+
+    install-obs-zoom [--collection PATH] [--dry-run]
+
+It copies zoom-to-cursor.lua and zoom_geometry.lua to
+~/Library/Application Support/obs-studio/scripts/obs-zoom/, then edits the
+collection once, leaving everything else alone:
+  - adds the script with its default hotkey binding (Control+Option+Z);
+  - adds the Move transition and makes it the default at 300 ms;
+  - gives the Starting Soon and Stream Ending scenes a Fade override.
+Re-running changes nothing. The Move plugin itself is installed separately.
+"""
+import argparse, json, os, shutil, subprocess, sys, time
+
+OBS = os.path.expanduser("~/Library/Application Support/obs-studio")
+DEFAULT_COLLECTION = os.path.join(OBS, "basic/scenes/Live Stream.json")
+SCRIPT_DIR = os.path.join(OBS, "scripts/obs-zoom")
+HERE = os.path.dirname(os.path.abspath(__file__))
+LUA_FILES = ["zoom-to-cursor.lua", "zoom_geometry.lua"]
+FADE_SCENES = ["[1080p] Starting Soon", "[1080p] Stream Ending"]
+TRANSITION_MS = 300
+HOTKEY = [{"key": "OBS_KEY_Z", "control": True, "alt": True}]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--collection", default=DEFAULT_COLLECTION)
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+
+    if subprocess.run(["pgrep", "-x", "OBS"], capture_output=True).returncode == 0:
+        sys.exit("OBS is running; quit it first (OBS rewrites the collection when it exits).")
+
+    with open(args.collection, encoding="utf-8") as f:
+        data = json.load(f)
+
+    script_path = os.path.join(SCRIPT_DIR, "zoom-to-cursor.lua")
+    scripts = data.setdefault("modules", {}).setdefault("scripts-tool", [])
+    if not any(s.get("path") == script_path for s in scripts):
+        scripts.append({"path": script_path, "settings": {"hotkey": HOTKEY}})
+
+    if not any(t.get("id") == "move_transition" for t in data.setdefault("transitions", [])):
+        data["transitions"].append({"name": "Move", "id": "move_transition", "settings": {}})
+    data["current_transition"] = "Move"
+    data["transition_duration"] = TRANSITION_MS
+
+    by_name = {s["name"]: s for s in data["sources"] if s.get("id") == "scene"}
+    for name in FADE_SCENES:
+        if name not in by_name:
+            sys.exit("scene not found: " + name)
+        private = by_name[name].setdefault("private_settings", {})
+        private["transition"] = "Fade"
+        private["transition_duration"] = TRANSITION_MS
+
+    if args.dry_run:
+        print("dry run: collection would be rewritten; nothing written")
+        return
+
+    os.makedirs(SCRIPT_DIR, exist_ok=True)
+    for name in LUA_FILES:
+        shutil.copyfile(os.path.join(HERE, name), os.path.join(SCRIPT_DIR, name))
+    backup = "%s.bak.pre-zoom-%d" % (args.collection, int(time.time()))
+    shutil.copyfile(args.collection, backup)
+    with open(args.collection, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=4, ensure_ascii=False)
+        f.write("\n")
+    print("wrote %s (backup %s)" % (args.collection, backup))
+
+
+if __name__ == "__main__":
+    main()

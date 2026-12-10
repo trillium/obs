@@ -29,6 +29,10 @@ Keeps the speaker sharp and blurs the rest of a webcam source. `obs-person-blur/
 
 Setup files and an importer for Firebot's follow/raid alerts, `!socials`, `!commands`, `!lurk`, `!rowing`, `!voice`, and a rotating chat timer. See [firebot/README.md](firebot/README.md).
 
+### `obs-zoom` — Zoom to the cursor
+
+A Lua script that toggles a 2x zoom on the screen capture, following the cursor inside the 1440x810 screen box, plus the Move transition setup. Named hotkey `obs_zoom_to_cursor.toggle` (Control+Option+Z); Talon can trigger it with obs-websocket `TriggerHotkeyByName`. See [scripts/obs-zoom/README.md](scripts/obs-zoom/README.md).
+
 ### `imessage` — Toggle iMessage for Streaming
 
 Disables iMessage on this Mac by unregistering the `imagent` daemon via `launchctl`. Messages continue to arrive on other devices normally and will sync back when re-enabled.
