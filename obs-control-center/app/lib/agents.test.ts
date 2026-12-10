@@ -29,7 +29,9 @@ test("herdr statuses map to working, waiting and idle", () => {
 
 test("the recorded snapshot gives one line per agent, busiest pane first", () => {
 	const lines = mapAgents(snapshot, activity, new Set(["obs"]));
-	// claude has three panes: done, done and (per the fresher activity feed) working.
+	// claude has three panes: done, done and working. Both bridge endpoints report the
+	// same live status; the recorded snapshot and activity feed differ only because
+	// they were read at different moments.
 	assert.deepEqual(
 		lines.map((l) => [l.agent, l.state]),
 		[

@@ -64,7 +64,18 @@ class SetupFiles(unittest.TestCase):
     def test_now_passes_the_viewers_words_url_encoded(self):
         now = next(c for c in read("commands.json")["customCommands"].values()
                    if c["trigger"] == "!now")
-        self.assertIn("set $urlEncode[$arg[all]]", now["effects"]["list"][0]["programArgs"])
+        self.assertIn("set $encodeForUrl[$arg[all]]", now["effects"]["list"][0]["programArgs"])
+
+    def test_every_variable_is_one_firebot_5_66_7_registers(self):
+        # Typed from Firebot's replace-variable list; an unknown name makes
+        # Firebot's parser throw "unknown variable" and keep the raw text.
+        known = {"arg", "cheerBitsAmount", "counter", "effectOutput", "encodeForHtml",
+                 "encodeForUrl", "giftCount", "giftReceiverUsername", "raidViewerCount",
+                 "userDisplayName"}
+        used = set()
+        for name in ("commands.json", "events.json", "timers.json"):
+            used |= set(re.findall(r"\$([A-Za-z]+)", (SETUP / name).read_text()))
+        self.assertLessEqual(used, known)
 
     def test_system_commands_would_clash_so_it_is_switched_off(self):
         override = read("commands.json")["systemCommandOverrides"]["firebot:commandlist"]

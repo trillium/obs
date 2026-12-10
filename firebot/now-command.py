@@ -4,7 +4,7 @@
   now-command.py set <percent-encoded text>   # !now <text>: store the line
   now-command.py show                         # !project: read it back
 
-Firebot passes the viewer's words percent-encoded ($urlEncode) so that no
+Firebot passes the viewer's words percent-encoded ($encodeForUrl) so that no
 character in them can reach the program's argument parsing. The control
 center keeps the line at /api/now and refuses a write that does not come from
 this machine, so this must run on the machine that serves it. Always exits 0

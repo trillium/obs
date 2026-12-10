@@ -1,25 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import {
+	type AgentState,
+	type AgentsReading,
+	offlineReading,
+} from "../lib/agents.ts";
 
-type State = "working" | "waiting" | "idle";
-interface AgentLine {
-	agent: string;
-	state: State;
-	project: string | null;
-}
-interface Agents {
-	bridge: "online" | "offline";
-	agents: AgentLine[];
-}
+const OFFLINE = offlineReading();
 
-const AGENTS = ["claude", "pi", "agy"];
-const OFFLINE: Agents = {
-	bridge: "offline",
-	agents: AGENTS.map((agent) => ({ agent, state: "idle", project: null })),
-};
-
-const DOT: Record<State, string> = {
+const DOT: Record<AgentState, string> = {
 	working: "bg-emerald-400 animate-pulse",
 	waiting: "bg-amber-brand",
 	idle: "bg-white/25",
@@ -37,18 +27,18 @@ async function getJson<T>(url: string): Promise<T | null> {
 // Sized for the slot under the code in Screen + Side: about 440x146 at 1080p.
 export default function NowPage() {
 	const [now, setNow] = useState("");
-	const [agents, setAgents] = useState<Agents>(OFFLINE);
+	const [agents, setAgentsReading] = useState<AgentsReading>(OFFLINE);
 
 	useEffect(() => {
 		let cancelled = false;
 		const load = async () => {
 			const [line, reading] = await Promise.all([
 				getJson<{ text: string }>("/api/now"),
-				getJson<Agents>("/api/agents"),
+				getJson<AgentsReading>("/api/agents"),
 			]);
 			if (cancelled) return;
 			if (line) setNow(line.text);
-			setAgents(reading ?? OFFLINE);
+			setAgentsReading(reading ?? OFFLINE);
 		};
 		load();
 		const id = setInterval(load, 3000);

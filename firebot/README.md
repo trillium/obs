@@ -44,11 +44,12 @@ the script that imports them. Nothing here holds a token or key.
   `now-command.py` talks to `http://127.0.0.1:7400/api/now` (override with
   `OCC_NOW_URL`), so Firebot and the control center must run on the same
   machine: the control center refuses writes from anywhere else. Firebot
-  hands the text over percent-encoded (`$urlEncode`), so nothing a viewer
+  hands the text over percent-encoded (`$encodeForUrl`), so nothing a viewer
   types reaches the program's argument parsing. Text is one line of at most
   80 characters. The importer copies the script beside `rowing-snapshot.py`.
 - **Timer** runs only while live (`onlyWhenLive`), so it never posts offline.
-- Commands have a 10-15 second shared cooldown and a 30 second per-viewer one.
+- Commands have a 10-15 second shared cooldown and a 30 second per-viewer one,
+  except `!now`: 3 seconds shared and none per viewer (only the streamer can use it).
 
 ## Importing
 

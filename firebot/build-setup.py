@@ -233,9 +233,10 @@ def build_commands():
             "runDetached": False,
         }
 
-    # $urlEncode leaves only letters, digits and - _ . ~ %, so whatever a
-    # viewer types cannot split or inject arguments for the program.
-    now = [now_program("now", NOW_SCRIPT + " set $urlEncode[$arg[all]]"),
+    # $encodeForUrl is encodeURIComponent: it escapes spaces and quotes, so
+    # the text stays one argument. It leaves ! * ' ( ) as they are, which is
+    # harmless because run-program spawns without a shell.
+    now = [now_program("now", NOW_SCRIPT + " set $encodeForUrl[$arg[all]]"),
            chat("now", "$effectOutput[programResponse]")]
     project = [now_program("project", NOW_SCRIPT + " show"),
                chat("project", "$effectOutput[programResponse]")]

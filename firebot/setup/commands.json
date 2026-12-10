@@ -235,7 +235,7 @@
             "type": "firebot:run-program",
             "active": true,
             "programPath": "/usr/bin/python3",
-            "programArgs": "__HOME__/.local/share/firebot-basics/now-command.py set $urlEncode[$arg[all]]",
+            "programArgs": "__HOME__/.local/share/firebot-basics/now-command.py set $encodeForUrl[$arg[all]]",
             "waitForFinish": true,
             "hideWindow": true,
             "runDetached": false
