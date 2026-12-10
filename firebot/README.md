@@ -213,7 +213,7 @@ profile.
   `Stream 1080p` overlay open. That API runs effects as an API trigger, where
   event-only variables such as `$raidViewerCount` are refused, so test those
   by swapping in literals or by Firebot's Events tab "test" button.
-- Mark moment preset (run in Firebot's own engine, as the review asked): import
+- Mark moment preset (run in Firebot's own engine): import
   with `--no-chat` into a scratch data folder that has no `auth-twitch.json`,
   set `webServerPort` in its `settings.json` to a free port, point the
   preset's Run Program args at a stand-in obs-websocket with `--config` and
