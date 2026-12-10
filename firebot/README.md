@@ -1,4 +1,4 @@
-# Firebot setup (alerts, chat commands, timer)
+# Firebot setup (alerts, chat commands, timer, chat control of OBS)
 
 Setup files for Firebot 5.66.7 (Main profile) on the streaming MacBook, plus
 the script that imports them. Nothing here holds a token or key.
@@ -10,6 +10,7 @@ the script that imports them. Nothing here holds a token or key.
 | `setup/effectqueues.json` | One effect queue that runs the alerts one after another, so banners never cover each other |
 | `setup/timers.json` | One timer: every 20 minutes, after at least 10 chat lines, rotates `!socials` and `!commands` |
 | `setup/counters.json` | The counter that remembers which one the timer posted last |
+| `setup/presets.json` | Two Firebot preset effect lists, `Chat control: switch scene` and `Chat control: set rowing goal`, that `!cam`, `!code`, `!chat` and `!goal` run |
 | `setup/settings.json` | Switches overlay instances on so alerts reach the `Stream 1080p` overlay |
 | (in `commands.json`, `events.json`) | Co-working commands `!timer`, `!task`, `!done`, `!drop`, `!mytask`, `!clear`, and a stream-online event that resets the co-working page; see Co-working below |
 | `rowing-snapshot.py` | What `!rowing` runs: reads the PM5 bridge and prints one chat line |
@@ -18,6 +19,9 @@ the script that imports them. Nothing here holds a token or key.
 | `tests/` | `python3 firebot/tests/test_firebot_setup.py` |
 
 `!uptime` is Firebot's own command and stays as it is.
+
+`install.py` also connects
+Firebot's OBS integration to obs-websocket (see Chat control).
 
 ## What each piece does
 
@@ -66,6 +70,42 @@ the control center must run on the same machine as Firebot.
 
 By hand: `curl -X POST 'localhost:7400/api/cowork?action=start&format=text'`.
 
+## Chat control of OBS
+
+| Command | Does |
+| --- | --- |
+| `!cam` | switches OBS to `[1080p] Chat + Cam` |
+| `!code` | switches to `[1080p] Screen Share` |
+| `!chat` | switches to `[1080p] Screen + Side` |
+| `!goal <metres>` | sends `PUT /api/options` with `{"targets": {"distance_m": N}}` to the PM5 bridge, for N from 1000 to 10000 whole metres; anything else gets one chat line asking for 1000 to 10000 |
+
+- **Guard.** Nothing happens, and nothing is said, while OBS's current scene
+  name contains `Private`, `Muted`, `Starting Soon`, `Stream Ending` or
+  `Displayd` (any capitals), or OBS cannot be read. The check lives in the
+  presets, so a channel-point reward that runs a preset gets it too. The scene
+  preset also refuses any scene other than the three above.
+- **Cooldown.** One shared 2-minute cooldown (the custom variable
+  `chatControlCooldown`, expiring after 120 s) covers all four commands. A try
+  that the guard or the number check refuses does not start it. The streamer and
+  mods skip it. The commands carry no cooldown of Firebot's own.
+- **Presets for rewards.** Once the channel is a Twitch Affiliate, add a
+  channel-point reward whose effect is *Run Effect List > Preset*:
+  `Chat control: switch scene` with `sceneName` set to one of the three scene
+  names, or `Chat control: set rowing goal` with `metres`. Leave `stampCooldown`
+  empty, so a reward does not use up the chat cooldown.
+- **OBS connection.** The import reads the obs-websocket server password from
+  OBS's own config (`~/Library/Application Support/obs-studio/plugin_config/obs-websocket/config.json`)
+  and stores it in Firebot's OBS integration settings (the profile's
+  `integrations.json`, written owner-only), the one place Firebot keeps it. It
+  is never in this repo, in `setup/`, in the output or in a log. The import
+  refuses if OBS has no websocket password set. `--obs-config PATH` reads a
+  different config; `--no-obs` leaves the integration as it is.
+- **Bridge.** `!goal` calls the bridge at `http://mini1.hippo-tilapia.ts.net:8765`
+  (`--bridge-url` changes it).
+- **Scene names** are those in the OBS collection on the streaming MacBook; if a
+  scene is renamed, change `CHAT_SCENES` in `build-setup.py`, rebuild and import
+  again.
+
 ## Importing
 
 Do this only when **not live**, with **Firebot quit**.
@@ -87,7 +127,7 @@ profile to
 `~/Library/Application Support/Firebot/v5/backups/firebot-basics-<time>/Main`
 (this copy holds Twitch sign-in data: keep it out of git), then merges. It
 replaces its own records by id, keeps your other commands, events and timers,
-and keeps the counter's value. It also copies `rowing-snapshot.py` to
+and keeps the counter's value. It writes the OBS integration settings (above) and copies `rowing-snapshot.py` to
 `~/.local/share/firebot-basics/`.
 
 To undo: quit Firebot and copy the backup folder's contents back over

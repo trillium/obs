@@ -13,6 +13,7 @@ install.py can update an earlier import in place instead of duplicating it.
 
 import argparse
 import json
+import re
 import sys
 import uuid
 from pathlib import Path
@@ -37,6 +38,25 @@ ROWING_SCRIPT = HOME_TOKEN + "/.local/share/firebot-basics/rowing-snapshot.py"
 
 # The control center's co-working API, on the same MacBook as Firebot.
 COWORK_URL = "http://localhost:7400/api/cowork"
+
+# install.py swaps this for the bridge's address (--bridge-url) so a test can
+# point the goal preset at a bridge on this machine.
+BRIDGE_TOKEN = "__BRIDGE_URL__"
+DEFAULT_BRIDGE_URL = "http://mini1.hippo-tilapia.ts.net:8765"
+
+# Scenes a viewer may switch to, as named in the live OBS scene collection.
+CHAT_SCENES = {
+    "cam": "[1080p] Chat + Cam",
+    "code": "[1080p] Screen Share",
+    "chat": "[1080p] Screen + Side",
+}
+# While the current scene's name contains any of these (case-insensitive),
+# chat control does nothing at all.
+GUARDED_SCENE_WORDS = ["Private", "Muted", "Starting Soon", "Stream Ending", "Displayd"]
+GOAL_MIN_M, GOAL_MAX_M = 1000, 10000
+CONTROL_COOLDOWN_SECONDS = 120
+CONTROL_COOLDOWN_VARIABLE = "chatControlCooldown"
+CONTROL_ROLES = ["broadcaster", "mod"]
 
 ROTATION_COUNTER = "firebotBasicsTimerRotation"
 TIMER_INTERVAL_SECONDS = 20 * 60
@@ -278,6 +298,171 @@ def cowork_commands():
         clear,
     ]
 
+def condition(name, left, comparison, right):
+    return {
+        "id": uid("cond:" + name),
+        "type": "firebot:custom",
+        "leftSideValue": left,
+        "comparisonType": comparison,
+        "rightSideValue": right,
+    }
+
+
+def conditional(name, conditions, then_effects, otherwise=None, mode="all"):
+    effect = {
+        "id": uid("effect:if-" + name),
+        "type": "firebot:conditional-effects",
+        "active": True,
+        "ifs": [{
+            "id": uid("if:" + name),
+            "conditionData": {"mode": "inclusive" if mode == "any" else "exclusive",
+                              "conditions": conditions},
+            "effectData": effect_list(name + ":then", then_effects),
+        }],
+    }
+    if otherwise is not None:
+        effect["otherwiseEffectData"] = effect_list(name + ":else", otherwise)
+    return effect
+
+
+def scene_guard_conditions(prefix):
+    """All must pass. Written to fail closed: Firebot skips a condition that
+    throws, so an unreadable scene name must fail a condition by itself."""
+    conds = [condition(prefix + ":scene-readable", "$obsSceneName", "matches regex",
+                       r"^(?!unknown\b)[^\x24]")]
+    for word in GUARDED_SCENE_WORDS:
+        conds.append(condition(prefix + ":not-" + word, "$obsSceneName",
+                               "does not contain (case-insensitive)", word))
+    return conds
+
+
+def switch_scene_preset():
+    allowed = "|".join(re.sub(r"([\\^.|?*+()\[\]{}])", r"\\\1", n)
+                       for n in CHAT_SCENES.values())
+    stamp = conditional(
+        "stamp-cooldown",
+        [condition("stamp-cooldown", "$presetListArg[stampCooldown]", "is", "true")],
+        [{
+            "id": uid("effect:stamp-cooldown-scene"),
+            "type": "firebot:customvariable",
+            "active": True,
+            "name": CONTROL_COOLDOWN_VARIABLE,
+            "variableData": "1",
+            "ttl": CONTROL_COOLDOWN_SECONDS,
+            "propertyPath": "",
+        }])
+    change = {
+        "id": uid("effect:obs-change-scene"),
+        "type": "ebiggz:obs-change-scene",
+        "active": True,
+        "sceneName": "$presetListArg[sceneName]",
+        "custom": True,
+    }
+    body = conditional(
+        "switch-scene",
+        scene_guard_conditions("switch") + [
+            # Only the three chat scenes: a reward or a typo can never aim
+            # this preset at Private or any other scene. "(?![\\s\\S])" is
+            # end of text, written without a dollar sign Firebot would read
+            # as a variable.
+            condition("switch:allowed", "$presetListArg[sceneName]", "matches regex",
+                      "^(?:" + allowed + ")(?![\\s\\S])")],
+        [change, stamp])
+    return preset("Chat control: switch scene", ["sceneName", "stampCooldown"], [body])
+
+
+def set_goal_preset():
+    stamp = {
+        "id": uid("effect:stamp-cooldown-goal"),
+        "type": "firebot:customvariable",
+        "active": True,
+        "name": CONTROL_COOLDOWN_VARIABLE,
+        "variableData": "1",
+        "ttl": CONTROL_COOLDOWN_SECONDS,
+        "propertyPath": "",
+    }
+    put = {
+        "id": uid("effect:goal-put"),
+        "type": "firebot:http-request",
+        "active": True,
+        "url": BRIDGE_TOKEN + "/api/options",
+        "method": "PUT",
+        "body": '{"targets": {"distance_m": $presetListArg[metres]}}',
+        "headers": [{"key": "Content-Type", "value": "application/json"}],
+        "options": {"timeout": 5000, "runEffectsOnError": False},
+        "errorEffects": effect_list("goal-put-error", []),
+    }
+    metres = "$presetListArg[metres]"
+    valid = [
+        # No sign, dot, exponent or space: only digits can reach the JSON body.
+        condition("goal:digits-only", metres, "does not match regex", "[^0-9]"),
+        condition("goal:shape", metres, "matches regex", "^[1-9][0-9]{3,4}"),
+        condition("goal:min", metres, "is greater than or equal to", str(GOAL_MIN_M)),
+        condition("goal:max", metres, "is less than or equal to", str(GOAL_MAX_M)),
+    ]
+    refuse = chat("goal-refused", "Pick a rowing goal from %d to %d metres, like !goal 5000."
+                  % (GOAL_MIN_M, GOAL_MAX_M))
+    ok = chat("goal-set", "Rowing goal set to $presetListArg[metres] m.")
+    inner = conditional("goal-valid", valid, [put, stamp_if_asked("goal", stamp), ok], [refuse])
+    outer = conditional("goal-scene", scene_guard_conditions("goal"), [inner])
+    return preset("Chat control: set rowing goal", ["metres", "stampCooldown"], [outer])
+
+
+def stamp_if_asked(name, stamp_effect):
+    return conditional(
+        "stamp-" + name,
+        [condition("stamp-" + name, "$presetListArg[stampCooldown]", "is", "true")],
+        [stamp_effect])
+
+
+def preset(name, arg_names, effects):
+    return {
+        "id": uid("preset:" + name),
+        "name": name,
+        "args": [{"name": a} for a in arg_names],
+        "effects": effect_list("preset:" + name, effects),
+        "sortTags": [],
+    }
+
+
+def run_preset_effect(key, preset_def, args):
+    return {
+        "id": uid("effect:run-preset-" + key),
+        "type": "firebot:run-effect-list",
+        "active": True,
+        "listType": "preset",
+        "presetListId": preset_def["id"],
+        "presetListArgs": args,
+    }
+
+
+def build_presets():
+    presets = [switch_scene_preset(), set_goal_preset()]
+    return {p["id"]: p for p in presets}
+
+
+def control_command(key, trigger, description, preset_def, args):
+    """Cooldown and roles live here, in the command: a channel-point reward
+    runs the preset on its own, with its own cooldown, and still gets the
+    scene guard. The preset stamps the shared cooldown only on success, so a
+    refused try costs nobody the 2 minutes."""
+    free = condition(key + ":cooldown-free",
+                     "$customVariable[%s, null, free]" % CONTROL_COOLDOWN_VARIABLE,
+                     "is", "free")
+    roles = [{
+        "id": uid("cond:%s:role-%s" % (key, role)),
+        "type": "firebot:viewerroles",
+        "leftSideValue": "",
+        "comparisonType": "has role",
+        "rightSideValue": role,
+    } for role in CONTROL_ROLES]
+    gate = conditional(key + "-cooldown", [free] + roles,
+                       [run_preset_effect(key, preset_def, args)], mode="any")
+    # The shared cooldown is the only one: Firebot's per-command cooldowns
+    # would give each command its own and would block mods.
+    return custom_command(key, trigger, description, [gate],
+                          user_cooldown=0, global_cooldown=0)
+
 
 def build_commands():
     socials = " | ".join("%s %s" % (n, u) for n, u in LINKS.items())
@@ -301,6 +486,20 @@ def build_commands():
         chat("rowing", "$effectOutput[programResponse]"),
     ]
 
+    switch_preset = switch_scene_preset()
+    goal_preset = set_goal_preset()
+    control = [
+        control_command(key, "!" + key,
+                        "Switch OBS to the %s scene (guarded, shared 2-minute cooldown)" % name,
+                        switch_preset, {"sceneName": name, "stampCooldown": "true"})
+        for key, name in CHAT_SCENES.items()
+    ]
+    control.append(control_command(
+        "goal", "!goal",
+        "Set the rowing goal, %d to %d metres (guarded, shared cooldown)"
+        % (GOAL_MIN_M, GOAL_MAX_M),
+        goal_preset, {"metres": "$arg[0]", "stampCooldown": "true"}))
+
     # The chat-list text is built after the commands below so it only names
     # commands that are active (no pointer to the inactive !discord).
     commands = [
@@ -318,7 +517,7 @@ def build_commands():
                        rowing, user_cooldown=30, global_cooldown=15),
         custom_command("voice", "!voice", "What Talon is and how the streamer uses it",
                        [chat("voice", voice)]),
-    ] + cowork_commands()
+    ] + cowork_commands() + control
     active_triggers = ["!commands"] + [c["trigger"] for c in commands if c["active"]]
     active_triggers.append("!uptime")
     commands.insert(0, custom_command(
@@ -434,6 +633,7 @@ def build_all():
         "effectqueues.json": build_effect_queues(),
         "timers.json": build_timers(),
         "counters.json": build_counters(),
+        "presets.json": build_presets(),
     }
 
 

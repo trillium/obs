@@ -24,7 +24,7 @@
             "id": "03a52834-a687-569b-801a-7c70608bbe60",
             "type": "firebot:chat",
             "active": true,
-            "message": "Chat commands: !clear, !commands, !done, !drop, !lurk, !mytask, !rowing, !socials, !task, !timer, !uptime, !voice",
+            "message": "Chat commands: !cam, !chat, !clear, !code, !commands, !done, !drop, !goal, !lurk, !mytask, !rowing, !socials, !task, !timer, !uptime, !voice",
             "chatter": "Streamer",
             "me": false,
             "sendAsReply": false
@@ -698,6 +698,338 @@
             ]
           }
         ],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    },
+    "679b842f-6f03-5c31-a043-f4317f6886d8": {
+      "id": "679b842f-6f03-5c31-a043-f4317f6886d8",
+      "name": "cam",
+      "type": "custom",
+      "active": true,
+      "trigger": "!cam",
+      "description": "Switch OBS to the [1080p] Chat + Cam scene (guarded, shared 2-minute cooldown)",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 0,
+        "user": 0
+      },
+      "effects": {
+        "id": "5fa358d2-e74c-5757-bdc2-2dca728f5369",
+        "list": [
+          {
+            "id": "680018fc-bf16-5262-9eec-e59868ba11a9",
+            "type": "firebot:conditional-effects",
+            "active": true,
+            "ifs": [
+              {
+                "id": "73f6b2e3-cee1-5e7b-93a2-7ce6b09e27e3",
+                "conditionData": {
+                  "mode": "inclusive",
+                  "conditions": [
+                    {
+                      "id": "a592582f-04cb-58c9-a7ea-de4da48b04f4",
+                      "type": "firebot:custom",
+                      "leftSideValue": "$customVariable[chatControlCooldown, null, free]",
+                      "comparisonType": "is",
+                      "rightSideValue": "free"
+                    },
+                    {
+                      "id": "2fe968af-2d73-5494-93cf-59944b7b8c8f",
+                      "type": "firebot:viewerroles",
+                      "leftSideValue": "",
+                      "comparisonType": "has role",
+                      "rightSideValue": "broadcaster"
+                    },
+                    {
+                      "id": "05563847-59d5-5ce5-92cb-4ec8004b1180",
+                      "type": "firebot:viewerroles",
+                      "leftSideValue": "",
+                      "comparisonType": "has role",
+                      "rightSideValue": "mod"
+                    }
+                  ]
+                },
+                "effectData": {
+                  "id": "9163305a-f1fb-5e46-bbe0-338d4cc03ed1",
+                  "list": [
+                    {
+                      "id": "14652acd-b2c8-5a18-8265-64f429f0a5b3",
+                      "type": "firebot:run-effect-list",
+                      "active": true,
+                      "listType": "preset",
+                      "presetListId": "43469dc9-93b6-5b38-b151-038e9643c3ce",
+                      "presetListArgs": {
+                        "sceneName": "[1080p] Chat + Cam",
+                        "stampCooldown": "true"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    },
+    "f222d026-517d-5161-825b-ea4f1b3fcebb": {
+      "id": "f222d026-517d-5161-825b-ea4f1b3fcebb",
+      "name": "code",
+      "type": "custom",
+      "active": true,
+      "trigger": "!code",
+      "description": "Switch OBS to the [1080p] Screen Share scene (guarded, shared 2-minute cooldown)",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 0,
+        "user": 0
+      },
+      "effects": {
+        "id": "f961d5ff-76d4-5b2e-92f1-8f78f70e65e5",
+        "list": [
+          {
+            "id": "495e7713-2751-5921-9fa7-9d1e236ee55d",
+            "type": "firebot:conditional-effects",
+            "active": true,
+            "ifs": [
+              {
+                "id": "edb873d8-460f-5c45-b904-406b0dced981",
+                "conditionData": {
+                  "mode": "inclusive",
+                  "conditions": [
+                    {
+                      "id": "8342886a-f3d3-5448-81b2-3a1524d26bac",
+                      "type": "firebot:custom",
+                      "leftSideValue": "$customVariable[chatControlCooldown, null, free]",
+                      "comparisonType": "is",
+                      "rightSideValue": "free"
+                    },
+                    {
+                      "id": "07457103-2684-52f2-b81e-c82804175904",
+                      "type": "firebot:viewerroles",
+                      "leftSideValue": "",
+                      "comparisonType": "has role",
+                      "rightSideValue": "broadcaster"
+                    },
+                    {
+                      "id": "0571bc8c-6a92-5e1d-b53c-a2a34d0d884b",
+                      "type": "firebot:viewerroles",
+                      "leftSideValue": "",
+                      "comparisonType": "has role",
+                      "rightSideValue": "mod"
+                    }
+                  ]
+                },
+                "effectData": {
+                  "id": "9ee239bb-d995-5b18-9330-4563405f310d",
+                  "list": [
+                    {
+                      "id": "32c24eb2-fba3-56f7-a88c-ceb539b71567",
+                      "type": "firebot:run-effect-list",
+                      "active": true,
+                      "listType": "preset",
+                      "presetListId": "43469dc9-93b6-5b38-b151-038e9643c3ce",
+                      "presetListArgs": {
+                        "sceneName": "[1080p] Screen Share",
+                        "stampCooldown": "true"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    },
+    "1eb06de8-2d7c-5ced-9e66-9e692351ca78": {
+      "id": "1eb06de8-2d7c-5ced-9e66-9e692351ca78",
+      "name": "chat",
+      "type": "custom",
+      "active": true,
+      "trigger": "!chat",
+      "description": "Switch OBS to the [1080p] Screen + Side scene (guarded, shared 2-minute cooldown)",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 0,
+        "user": 0
+      },
+      "effects": {
+        "id": "af6db121-d256-524f-a70e-83ded9167cd8",
+        "list": [
+          {
+            "id": "378293d1-0115-5cb5-af5c-e29afeda6557",
+            "type": "firebot:conditional-effects",
+            "active": true,
+            "ifs": [
+              {
+                "id": "61685989-068a-53b0-b9a5-47fc1d7726b7",
+                "conditionData": {
+                  "mode": "inclusive",
+                  "conditions": [
+                    {
+                      "id": "fa4a3947-e6c5-5b6d-9db1-837fc2885219",
+                      "type": "firebot:custom",
+                      "leftSideValue": "$customVariable[chatControlCooldown, null, free]",
+                      "comparisonType": "is",
+                      "rightSideValue": "free"
+                    },
+                    {
+                      "id": "3d73419d-73a5-5221-bdfb-70a7fdd0c503",
+                      "type": "firebot:viewerroles",
+                      "leftSideValue": "",
+                      "comparisonType": "has role",
+                      "rightSideValue": "broadcaster"
+                    },
+                    {
+                      "id": "0344b756-b185-51ed-a27a-c1df32fae5f0",
+                      "type": "firebot:viewerroles",
+                      "leftSideValue": "",
+                      "comparisonType": "has role",
+                      "rightSideValue": "mod"
+                    }
+                  ]
+                },
+                "effectData": {
+                  "id": "ab2a17c2-33ae-53ac-9a7d-a582dea1adbb",
+                  "list": [
+                    {
+                      "id": "09f45c57-ea79-5c29-b204-b642eefa012f",
+                      "type": "firebot:run-effect-list",
+                      "active": true,
+                      "listType": "preset",
+                      "presetListId": "43469dc9-93b6-5b38-b151-038e9643c3ce",
+                      "presetListArgs": {
+                        "sceneName": "[1080p] Screen + Side",
+                        "stampCooldown": "true"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    },
+    "deaaa34b-751a-503a-ae52-6359c1699f54": {
+      "id": "deaaa34b-751a-503a-ae52-6359c1699f54",
+      "name": "goal",
+      "type": "custom",
+      "active": true,
+      "trigger": "!goal",
+      "description": "Set the rowing goal, 1000 to 10000 metres (guarded, shared cooldown)",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 0,
+        "user": 0
+      },
+      "effects": {
+        "id": "5aa2ca12-b55c-519a-bb71-713dd9b82355",
+        "list": [
+          {
+            "id": "27914a6e-a942-5742-a25e-9a673a0aff2d",
+            "type": "firebot:conditional-effects",
+            "active": true,
+            "ifs": [
+              {
+                "id": "a9707326-94e7-59ae-8da7-97a40a18b49f",
+                "conditionData": {
+                  "mode": "inclusive",
+                  "conditions": [
+                    {
+                      "id": "c2bffb0d-ff8f-5cf6-b19f-714744f59cae",
+                      "type": "firebot:custom",
+                      "leftSideValue": "$customVariable[chatControlCooldown, null, free]",
+                      "comparisonType": "is",
+                      "rightSideValue": "free"
+                    },
+                    {
+                      "id": "1138d4a7-6bd4-500b-9295-da6e1d5737f3",
+                      "type": "firebot:viewerroles",
+                      "leftSideValue": "",
+                      "comparisonType": "has role",
+                      "rightSideValue": "broadcaster"
+                    },
+                    {
+                      "id": "434e2185-5414-5204-bb9c-c0ffe0171cf8",
+                      "type": "firebot:viewerroles",
+                      "leftSideValue": "",
+                      "comparisonType": "has role",
+                      "rightSideValue": "mod"
+                    }
+                  ]
+                },
+                "effectData": {
+                  "id": "8615e485-e22f-516b-be42-7a4308e92111",
+                  "list": [
+                    {
+                      "id": "8b128273-6718-55a4-af81-9c2518d117e8",
+                      "type": "firebot:run-effect-list",
+                      "active": true,
+                      "listType": "preset",
+                      "presetListId": "6de84f34-a5cb-5589-b2ec-960970a67156",
+                      "presetListArgs": {
+                        "metres": "$arg[0]",
+                        "stampCooldown": "true"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [],
         "mode": "all"
       },
       "aliases": [],
