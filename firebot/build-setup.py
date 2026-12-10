@@ -35,6 +35,9 @@ HOME_TOKEN = "__HOME__"
 ROWING_PROGRAM = "/usr/bin/python3"
 ROWING_SCRIPT = HOME_TOKEN + "/.local/share/firebot-basics/rowing-snapshot.py"
 
+# The control center's co-working API, on the same MacBook as Firebot.
+COWORK_URL = "http://localhost:7400/api/cowork"
+
 ROTATION_COUNTER = "firebotBasicsTimerRotation"
 TIMER_INTERVAL_SECONDS = 20 * 60
 TIMER_REQUIRED_CHAT_LINES = 10
@@ -161,6 +164,15 @@ def build_events():
                 "queuePriority": "high" if name == "raid" else "none",
             },
         })
+    events.append({
+        "id": uid("event:cowork-reset"),
+        "name": "Co-working: clear the task list at stream start",
+        "active": True,
+        "sourceId": "twitch",
+        "eventId": "stream-online",
+        "effects": effect_list("event:cowork-reset", cowork_effects(
+            "reset", "action=reset", reply=False)),
+    })
     return {"mainEvents": events}
 
 
@@ -187,6 +199,84 @@ def custom_command(key, trigger, description, effects, active=True,
         "sortTags": [],
         "count": 0,
     }
+
+
+def cowork_effects(key, query, reply=True):
+    """HTTP Request to /api/cowork, then the API's one-line answer in chat.
+
+    Viewer text goes in the query string through $encodeForUrl: a quote in a
+    chat message would break a JSON body.
+    """
+    request = {
+        "id": uid("effect:cowork-" + key),
+        "type": "firebot:http-request",
+        "active": True,
+        "url": "%s?%s&format=text" % (COWORK_URL, query),
+        "method": "POST",
+        "body": "",
+        "headers": [],
+        "options": {"timeout": 5000},
+    }
+    return [request, chat("cowork-" + key, "$effectOutput[httpResponse]")] if reply else [request]
+
+
+VIEWER = "user=$encodeForUrl[$username]&name=$encodeForUrl[$userDisplayName]"
+MODS_ONLY = {"restrictions": [{
+    "id": uid("restriction:mods"),
+    "type": "firebot:permissions",
+    "mode": "roles",
+    "roleIds": ["broadcaster", "mod"],
+}], "mode": "all"}
+
+
+def cowork_commands():
+    """!timer and !clear are for the streamer and mods; the task commands are for everyone."""
+    timer = custom_command(
+        "timer", "!timer", "Co-working timer: !timer start, pause or stop (mods)",
+        [{
+            "id": uid("effect:cowork-timer"),
+            "type": "firebot:conditional-effects",
+            "active": True,
+            "ifs": [
+                {
+                    "id": uid("if:timer-" + arg),
+                    "conditionData": {"mode": "all", "conditions": [{
+                        "id": uid("cond:timer-" + arg),
+                        "type": "firebot:custom",
+                        "leftSideValue": "$arg[0]",
+                        "comparisonType": "is",
+                        "rightSideValue": arg,
+                    }]},
+                    "effectData": effect_list(
+                        "timer-" + arg, cowork_effects("timer-" + arg, "action=" + arg)),
+                }
+                for arg in ("start", "pause", "stop")
+            ],
+            "otherwiseEffectData": effect_list("timer-usage", [
+                chat("timer-usage", "Use !timer start, !timer pause or !timer stop.")]),
+        }],
+        user_cooldown=0, global_cooldown=2)
+    timer["restrictionData"] = MODS_ONLY
+    clear = custom_command(
+        "clear", "!clear", "Empties the co-working task list (mods)",
+        cowork_effects("clear", "action=clear"), user_cooldown=0, global_cooldown=2)
+    clear["restrictionData"] = MODS_ONLY
+    return [
+        timer,
+        custom_command("task", "!task", "Adds or replaces your co-working task",
+                       cowork_effects("task", "action=task&%s&color=$encodeForUrl[$chatUserColor]&text=$encodeForUrl[$arg[all]]" % VIEWER),
+                       user_cooldown=5, global_cooldown=0),
+        custom_command("done", "!done", "Finishes your co-working task",
+                       cowork_effects("done", "action=done&" + VIEWER),
+                       user_cooldown=5, global_cooldown=0),
+        custom_command("drop", "!drop", "Drops your co-working task",
+                       cowork_effects("drop", "action=drop&" + VIEWER),
+                       user_cooldown=5, global_cooldown=0),
+        custom_command("mytask", "!mytask", "Shows your co-working task",
+                       cowork_effects("mytask", "action=mytask&" + VIEWER),
+                       user_cooldown=10, global_cooldown=0),
+        clear,
+    ]
 
 
 def build_commands():
@@ -228,7 +318,7 @@ def build_commands():
                        rowing, user_cooldown=30, global_cooldown=15),
         custom_command("voice", "!voice", "What Talon is and how the streamer uses it",
                        [chat("voice", voice)]),
-    ]
+    ] + cowork_commands()
     active_triggers = ["!commands"] + [c["trigger"] for c in commands if c["active"]]
     active_triggers.append("!uptime")
     commands.insert(0, custom_command(
