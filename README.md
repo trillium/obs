@@ -61,6 +61,9 @@ stream-mode reading [--minutes N]  # busy cores, P/E split, process starts a sec
   rows in that window: then the busy cores and the P-core/E-core split both come
   from the history. Each run appends one
   JSON line, with the mode, to `~/.local/state/obs-stream-mode/readings.jsonl`.
+- A `freeze` pattern is matched against full command lines, so keep it out of the
+  command line you run `stream-mode on` from (a scripted `bash -c` or `eval`
+  that spells the pattern out would be frozen too); typed at a terminal it is safe.
 - `off` bootstraps each paused job, so a `pause` job with `RunAtLoad` runs once
   at `off`; mark only jobs that are safe to run at load. Run `on` from a normal
   terminal, not from inside the crew work place (it refuses, even with `--force`).
