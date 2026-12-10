@@ -24,7 +24,8 @@ Usage:
 
   --log-file replays a recorded bridge log instead of ssh (offline triage).
   --self-test replays canned healthy + frozen scenarios through the same
-  check functions (proves both paths without touching the live feed).
+  check functions, and reads one canned WebSocket greeting from a loopback
+  server (proves both paths without touching the live feed).
 """
 
 import argparse
@@ -36,6 +37,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import urllib.request
 
 LOG_TS = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?:,\d+)?\s+\w+\s+(.*)$")
@@ -170,54 +172,73 @@ def ws_greeting(host, port, timeout):
     s = socket.create_connection((host, port), timeout=timeout)
     try:
         s.sendall(req.encode())
-        head = b""
-        while b"\r\n\r\n" not in head:
-            chunk = s.recv(4096)
-            if not chunk:
-                raise ConnectionError("closed during WS handshake")
-            head += chunk
+        ws = WSReader(s)
+        head = ws.read_until(b"\r\n\r\n")
         if b" 101 " not in head.split(b"\r\n", 1)[0]:
             raise ConnectionError("no 101 Switching Protocols: %s"
                                   % head.split(b"\r\n", 1)[0].decode("latin1"))
-        return s, read_ws_text(s, timeout)
+        return ws, read_ws_text(ws, timeout)
     except Exception:
         s.close()
         raise
 
 
-def read_ws_text(s, timeout):
+class WSReader:
+    """Socket reader that keeps every byte past the WS handshake.
+
+    The bridge writes its greeting (the last broadcast) right behind the 101
+    response, so both can arrive in one recv. Dropping that tail loses the
+    greeting, and with an idle erg nothing follows it.
+    """
+
+    def __init__(self, sock):
+        self.sock, self.buf = sock, b""
+
+    def _fill(self, closed_msg):
+        chunk = self.sock.recv(4096)
+        if not chunk:
+            raise ConnectionError(closed_msg)
+        self.buf += chunk
+
+    def read(self, n):
+        while len(self.buf) < n:
+            self._fill("WS closed mid-frame")
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def read_until(self, marker):
+        while marker not in self.buf:
+            self._fill("closed during WS handshake")
+        head, _, self.buf = self.buf.partition(marker)
+        return head
+
+    def close(self):
+        self.sock.close()
+
+
+def read_ws_text(ws, timeout):
     """Next text frame from a server (unmasked) or None on timeout."""
-    s.settimeout(timeout)
+    ws.sock.settimeout(timeout)
     try:
-        hdr = recvn(s, 2)
+        hdr = ws.read(2)
     except socket.timeout:
         return None
     b1, b2 = hdr[0], hdr[1]
     opcode, ln = b1 & 0x0F, b2 & 0x7F
     if ln == 126:
-        ln = int.from_bytes(recvn(s, 2), "big")
+        ln = int.from_bytes(ws.read(2), "big")
     elif ln == 127:
-        ln = int.from_bytes(recvn(s, 8), "big")
+        ln = int.from_bytes(ws.read(8), "big")
     if b2 & 0x80:
-        mask = recvn(s, 4)
-        data = bytes(c ^ mask[i % 4] for i, c in enumerate(recvn(s, ln)))
+        mask = ws.read(4)
+        data = bytes(c ^ mask[i % 4] for i, c in enumerate(ws.read(ln)))
     else:
-        data = recvn(s, ln) if ln else b""
+        data = ws.read(ln) if ln else b""
     if opcode == 0x8:
         raise ConnectionError("server closed the WS")
     if opcode != 0x1:
-        return read_ws_text(s, timeout)  # skip ping/pong/binary, keep waiting
+        return read_ws_text(ws, timeout)  # skip ping/pong/binary, keep waiting
     return data.decode("utf-8", "replace")
-
-
-def recvn(s, n):
-    buf = b""
-    while len(buf) < n:
-        chunk = s.recv(n - len(buf))
-        if not chunk:
-            raise ConnectionError("WS closed mid-frame")
-        buf += chunk
-    return buf
 
 
 def advancing(first, second):
@@ -231,7 +252,7 @@ def advancing(first, second):
 def check_freshness(host, port, timeout, sample_s):
     """Link 4: overlay data is live (connected + values advance)."""
     try:
-        s, first_raw = ws_greeting(host, port, timeout)
+        ws, first_raw = ws_greeting(host, port, timeout)
     except Exception as exc:
         return (False,
                 "LINK 4 BROKEN: overlay feed unreachable (%s: %s).\n"
@@ -240,14 +261,14 @@ def check_freshness(host, port, timeout, sample_s):
                 % (type(exc).__name__, exc))
     try:
         first = json.loads(first_raw)
-        second_raw = read_ws_text(s, sample_s)
+        second_raw = read_ws_text(ws, sample_s)
         second = json.loads(second_raw) if second_raw else None
     except Exception as exc:
         return (False,
                 "LINK 4 BROKEN: overlay feed sent garbage (%s).\n"
                 "  fix: bridge broadcast path wedged; restart the agent." % exc)
     finally:
-        s.close()
+        ws.close()
     live = "%s | rate %s spm | %sm" % (
         first.get("split"), first.get("stroke_rate"), first.get("distance_m"))
     if not first.get("connected"):
@@ -333,6 +354,58 @@ SELF_TESTS = [
 ]
 
 
+# The bridge's 101 response and idle greeting as aiohttp writes them (Date and
+# Server headers left out), sent in one write: how a client sees them when
+# they share a packet. connected false is the idle-disconnect broadcast, and
+# nothing follows it, as with an erg left asleep.
+IDLE_GREETING_BEHIND_101 = (
+    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+    b"Connection: upgrade\r\n"
+    b"Sec-WebSocket-Accept: 8ONq49dbSwnARLBaBYw6aZx7rNY=\r\n\r\n"
+    b"\x81\x7e\x00\xf0"  # final text frame, 16-bit length: 240 payload bytes
+    b'{"type":"stats","connected":false,"elapsed_time_s":1312.4,'
+    b'"distance_m":5000.0,"split_s_per_500m":131.24,'
+    b'"avg_split_s_per_500m":131.24,"stroke_rate":22,"speed_ms":3.81,'
+    b'"speed_kph":13.7,"split":"2:11.2","avg_split":"2:11.2","elapsed":"21:52"}')
+
+
+def greeting_behind_101_test():
+    """Link 4 against a loopback bridge whose greeting shares the 101's write.
+
+    Bug this guards: the handshake read dropped bytes past the 101's blank
+    line, so an idle erg's only frame was lost and link 4 said BROKEN.
+    """
+    srv = socket.create_server(("127.0.0.1", 0))
+    srv.settimeout(5)
+
+    def serve():
+        try:
+            conn, _ = srv.accept()
+        except OSError:
+            return
+        with conn:
+            req = b""
+            while b"\r\n\r\n" not in req:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                req += chunk
+            conn.sendall(IDLE_GREETING_BEHIND_101)
+            conn.recv(1)  # stay silent until the checker hangs up
+
+    server = threading.Thread(target=serve, daemon=True)
+    server.start()
+    try:
+        _ok, msg = check_freshness("127.0.0.1", srv.getsockname()[1], 2, 1)
+    finally:
+        srv.close()
+        server.join(5)
+    first_line = msg.splitlines()[0]
+    want = ("LINK 4 STALE: overlay shows 'waiting for rower' "
+            "(2:11.2 | rate 22 spm | 5000.0m)")
+    return first_line.startswith(want), first_line
+
+
 def run_checks(now, lines, pid, web_ok, first, second):
     """Same decision order as the live path; returns (exit_code, message)."""
     ok, msg = check_erg(now, lines, grace_s=300)
@@ -369,6 +442,10 @@ def self_test():
     b = {"elapsed_time_s": 14.0, "distance_m": 100.0}
     good = advancing(a, b) and not advancing(a, dict(a))
     print("%s %-20s" % ("PASS" if good else "FAIL", "advancing-resting"))
+    failures += not good
+    good, first_line = greeting_behind_101_test()
+    print("%s %-20s :: %s" % ("PASS" if good else "FAIL", "greeting-behind-101",
+                              first_line[:100]))
     failures += not good
     return 3 if failures else 0
 
