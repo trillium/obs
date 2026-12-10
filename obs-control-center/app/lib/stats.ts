@@ -44,10 +44,12 @@ interface ObsMessage {
  * Ask OBS when the current stream started, so the counters can show this
  * session rather than all time. Returns null when OBS is unreachable or idle.
  */
-export async function getStreamStart(): Promise<Date | null> {
+export async function getStreamStart(
+	configPath = OBS_WEBSOCKET_CONFIG,
+): Promise<Date | null> {
 	let cfg: { server_password?: string; server_port?: number };
 	try {
-		cfg = JSON.parse(await readFile(OBS_WEBSOCKET_CONFIG, "utf8"));
+		cfg = JSON.parse(await readFile(configPath, "utf8"));
 	} catch {
 		return null;
 	}
@@ -92,6 +94,17 @@ export async function getStreamStart(): Promise<Date | null> {
 				ws.send(JSON.stringify({ op: 1, d: identify }));
 				return;
 			}
+			// op 2 = Identified. obs-websocket closes the connection with 4007
+			// (NotIdentified) on any request sent before this arrives.
+			if (msg.op === 2) {
+				ws.send(
+					JSON.stringify({
+						op: 6,
+						d: { requestType: "GetStreamStatus", requestId: "streamStatus" },
+					}),
+				);
+				return;
+			}
 			// op 7 = RequestResponse
 			if (msg.op === 7 && msg.d?.responseData) {
 				const { outputActive, outputDuration } = msg.d.responseData;
@@ -101,14 +114,6 @@ export async function getStreamStart(): Promise<Date | null> {
 			}
 		});
 
-		ws.on("open", () => {
-			ws.send(
-				JSON.stringify({
-					op: 6,
-					d: { requestType: "GetStreamStatus", requestId: "streamStatus" },
-				}),
-			);
-		});
 		ws.on("error", () => {
 			clearTimeout(timer);
 			done(null);
