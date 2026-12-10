@@ -148,7 +148,7 @@ class Installer(unittest.TestCase):
         self.lock = self.tmp / "lock"
         self.dest = self.tmp / "share/rowing-snapshot.py"
 
-    def run_install(self, *extra, confirmed=True):
+    def run_install(self, *extra, confirmed=True, firebot_open=False):
         args = ["--data-dir", str(self.data), "--lock-dir", str(self.lock),
                 "--rowing-script-dest", str(self.dest), *extra]
         if confirmed:
@@ -159,7 +159,7 @@ class Installer(unittest.TestCase):
         child = ("import importlib.util, sys\n"
                  "spec = importlib.util.spec_from_file_location('install_child', sys.argv[1])\n"
                  "mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)\n"
-                 "mod.firebot_running = lambda ps_output=None: False\n"
+                 f"mod.firebot_running = lambda ps_output=None: {firebot_open}\n"
                  "sys.argv = ['install.py'] + sys.argv[2:]\n"
                  "sys.exit(mod.main())\n")
         return subprocess.run([sys.executable, "-c", child, str(FIREBOT / "install.py"), *args],
@@ -193,6 +193,14 @@ class Installer(unittest.TestCase):
               '--fbuser-data-directory=/tmp/elsewhere\n/usr/bin/python3 x.py')
         self.assertTrue(installer.firebot_running(ps))
         self.assertFalse(installer.firebot_running("/usr/bin/python3 x.py"))
+
+    def test_import_refuses_while_firebot_runs(self):
+        out = self.run_install(firebot_open=True)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("Firebot is running", out.stderr)
+        self.assertFalse((self.data / "backups").exists())
+        self.assertFalse((self.profile / "timers.json").exists())
+        self.assertFalse(self.lock.exists())
 
     def test_backs_up_then_merges_and_releases_lock(self):
         out = self.run_install()
