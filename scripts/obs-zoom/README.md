@@ -17,4 +17,4 @@ The hotkey zooms the screen capture in the **current scene** whose source name i
 
 ## Transitions
 
-`install-obs-zoom` also makes the Move transition (obs-move-transition 3.2.2) the default at 300 ms and gives [1080p] Starting Soon and [1080p] Stream Ending a 300 ms Fade override. Install the Move plugin by copying `move-transition.plugin` from its macOS package into `~/Library/Application Support/obs-studio/plugins/`.
+`install-obs-zoom` also makes the Move transition (obs-move-transition 3.2.2) the default at 300 ms and gives [1080p] Starting Soon and [1080p] Stream Ending a 300 ms Fade override. Switches into [1080p] Screen + Side (Private) and (Private, No Cam) keep an instant Cut override, so a switch that hides a window shows no transition. Install the Move plugin by copying `move-transition.plugin` from its macOS package into `~/Library/Application Support/obs-studio/plugins/`.

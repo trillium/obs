@@ -10,7 +10,9 @@ It copies zoom-to-cursor.lua and zoom_geometry.lua to
 collection once, leaving everything else alone:
   - adds the script with its default hotkey binding (Control+Option+Z);
   - adds the Move transition and makes it the default at 300 ms;
-  - gives the Starting Soon and Stream Ending scenes a Fade override.
+  - gives the Starting Soon and Stream Ending scenes a Fade override;
+  - keeps switches into both Private scenes an instant Cut, so a switch that
+    hides a window never leaves it on screen for the length of a transition.
 Re-running changes nothing. The Move plugin itself is installed separately.
 """
 import argparse, json, os, shutil, subprocess, sys, time
@@ -21,6 +23,7 @@ SCRIPT_DIR = os.path.join(OBS, "scripts/obs-zoom")
 HERE = os.path.dirname(os.path.abspath(__file__))
 LUA_FILES = ["zoom-to-cursor.lua", "zoom_geometry.lua"]
 FADE_SCENES = ["[1080p] Starting Soon", "[1080p] Stream Ending"]
+CUT_SCENES = ["[1080p] Screen + Side (Private)", "[1080p] Screen + Side (Private, No Cam)"]
 TRANSITION_MS = 300
 HOTKEY = [{"key": "OBS_KEY_Z", "control": True, "alt": True}]
 
@@ -54,6 +57,13 @@ def main():
         private = by_name[name].setdefault("private_settings", {})
         private["transition"] = "Fade"
         private["transition_duration"] = TRANSITION_MS
+
+    for name in CUT_SCENES:
+        if name not in by_name:
+            sys.exit("scene not found: " + name)
+        private = by_name[name].setdefault("private_settings", {})
+        private["transition"] = "Cut"
+        private["transition_duration"] = 0
 
     if args.dry_run:
         print("dry run: collection would be rewritten; nothing written")
