@@ -71,3 +71,7 @@ libobs with the OpenGL renderer. All three need `person-blur/scripts/fetch-asset
 - The effects were checked on OBS's OpenGL renderer. OBS 32's Metal renderer is not tested.
 - Frame delivery to the model is by CPU readback of a small texture, which waits for the
   frame's GPU work to finish.
+- A Mask size change in Same frame timing compiles the model for the new size on the render
+  thread, so it can drop a frame for each new size (up to 2 lagged frames and a frame gap near
+  100 ms were allowed in the live check). Previous frame timing compiles on the worker thread and
+  does not.
