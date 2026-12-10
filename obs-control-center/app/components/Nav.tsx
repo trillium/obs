@@ -9,6 +9,7 @@ const links = [
 	{ label: "Starting Soon", href: "/overlay/starting-soon" },
 	{ label: "Stream Ending", href: "/overlay/stream-ending" },
 	{ label: "BRB", href: "/overlay/brb" },
+	{ label: "Now", href: "/now" },
 	{ label: "Commands", href: "/command-history" },
 	{ label: "Activity", href: "/activity" },
 	{ label: "Terminal", href: "/terminal" },

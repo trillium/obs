@@ -1,0 +1,53 @@
+{
+	"session_key": "session:default",
+	"records": [
+		{
+			"pane_id": "wY5:pHE",
+			"terminal_id": "term_66243399056fd6c",
+			"workspace_id": "wY5",
+			"tab_id": "wY5:tFY",
+			"agent_status": "idle",
+			"last_status_transition_at": "1796890786182"
+		},
+		{
+			"pane_id": "wY5:pMJ",
+			"terminal_id": "term_66243554309089c",
+			"workspace_id": "wY5",
+			"tab_id": "wY5:tJR",
+			"agent_status": "working",
+			"last_status_transition_at": "1796925622638"
+		},
+		{
+			"pane_id": "wY7:p185",
+			"terminal_id": "term_66248d7b78378a1",
+			"workspace_id": "wY7",
+			"tab_id": "wY7:t14R",
+			"agent_status": "unknown",
+			"last_status_transition_at": "1796917249918"
+		},
+		{
+			"pane_id": "wY7:pQ4",
+			"terminal_id": "term_66243395ff8c41",
+			"workspace_id": "wY7",
+			"tab_id": "wY7:t5Q",
+			"agent_status": "done",
+			"last_status_transition_at": "1796925387284"
+		},
+		{
+			"pane_id": "wY7:pQS",
+			"terminal_id": "term_6624339607a957",
+			"workspace_id": "wY7",
+			"tab_id": "wY7:tNB",
+			"agent_status": "idle",
+			"last_status_transition_at": "1796890786508"
+		},
+		{
+			"pane_id": "wZB:pG",
+			"terminal_id": "term_66243419fde2d9a",
+			"workspace_id": "wZB",
+			"tab_id": "wZB:tE",
+			"agent_status": "done",
+			"last_status_transition_at": "1796925106851"
+		}
+	]
+}

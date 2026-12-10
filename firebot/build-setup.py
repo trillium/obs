@@ -34,6 +34,7 @@ LINKS = {
 HOME_TOKEN = "__HOME__"
 ROWING_PROGRAM = "/usr/bin/python3"
 ROWING_SCRIPT = HOME_TOKEN + "/.local/share/firebot-basics/rowing-snapshot.py"
+NOW_SCRIPT = HOME_TOKEN + "/.local/share/firebot-basics/now-command.py"
 
 ROTATION_COUNTER = "firebotBasicsTimerRotation"
 TIMER_INTERVAL_SECONDS = 20 * 60
@@ -164,8 +165,16 @@ def build_events():
     return {"mainEvents": events}
 
 
+BROADCASTER_ONLY = {
+    "id": uid("restriction:broadcaster"),
+    "type": "firebot:permissions",
+    "mode": "roles",
+    "roleIds": ["broadcaster"],
+}
+
+
 def custom_command(key, trigger, description, effects, active=True,
-                   user_cooldown=30, global_cooldown=10):
+                   user_cooldown=30, global_cooldown=10, restriction=None):
     return {
         "id": uid("command:" + key),
         "name": key,
@@ -181,7 +190,8 @@ def custom_command(key, trigger, description, effects, active=True,
         "ignoreWhispers": True,
         "cooldown": {"global": global_cooldown, "user": user_cooldown},
         "effects": effect_list("command:" + key, effects),
-        "restrictionData": {"restrictions": [], "mode": "all"},
+        "restrictionData": {"restrictions": [restriction] if restriction else [],
+                            "mode": "all"},
         "aliases": [],
         "subCommands": [],
         "sortTags": [],
@@ -211,6 +221,25 @@ def build_commands():
         chat("rowing", "$effectOutput[programResponse]"),
     ]
 
+    def now_program(key, args):
+        return {
+            "id": uid("effect:%s-program" % key),
+            "type": "firebot:run-program",
+            "active": True,
+            "programPath": ROWING_PROGRAM,
+            "programArgs": args,
+            "waitForFinish": True,
+            "hideWindow": True,
+            "runDetached": False,
+        }
+
+    # $urlEncode leaves only letters, digits and - _ . ~ %, so whatever a
+    # viewer types cannot split or inject arguments for the program.
+    now = [now_program("now", NOW_SCRIPT + " set $urlEncode[$arg[all]]"),
+           chat("now", "$effectOutput[programResponse]")]
+    project = [now_program("project", NOW_SCRIPT + " show"),
+               chat("project", "$effectOutput[programResponse]")]
+
     # The chat-list text is built after the commands below so it only names
     # commands that are active (no pointer to the inactive !discord).
     commands = [
@@ -226,6 +255,13 @@ def build_commands():
         custom_command("rowing", "!rowing",
                        "Current rowing session, read from the PM5 bridge",
                        rowing, user_cooldown=30, global_cooldown=15),
+        custom_command("now", "!now",
+                       "Streamer only: sets the line on the Now working on overlay",
+                       now, user_cooldown=0, global_cooldown=3,
+                       restriction=BROADCASTER_ONLY),
+        custom_command("project", "!project",
+                       "What the streamer says they are working on",
+                       project, user_cooldown=30, global_cooldown=10),
         custom_command("voice", "!voice", "What Talon is and how the streamer uses it",
                        [chat("voice", voice)]),
     ]

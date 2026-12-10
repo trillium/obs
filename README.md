@@ -27,7 +27,11 @@ Keeps the speaker sharp and blurs the rest of a webcam source. `obs-person-blur/
 
 ### `firebot` — Alerts, Chat Commands and a Timer
 
-Setup files and an importer for Firebot's follow/raid alerts, `!socials`, `!commands`, `!lurk`, `!rowing`, `!voice`, and a rotating chat timer. See [firebot/README.md](firebot/README.md).
+Setup files and an importer for Firebot's follow/raid alerts, `!socials`, `!commands`, `!lurk`, `!rowing`, `!voice`, `!now`, `!project`, and a rotating chat timer. See [firebot/README.md](firebot/README.md).
+
+### `obs-control-center` — the `/now` overlay
+
+`/now` is a 440x146 browser source for the slot under the code in Screen + Side. It shows one line from `GET`/`POST /api/now` (up to 80 characters, kept in `~/.local/state/obs-control-center/now.json`, or `OCC_NOW_FILE`; POST answers only loopback) and each agent (claude, pi, agy) as working, waiting or idle. Agent status is read server-side from the herdr web bridge (`HERDR_BRIDGE_URL`, default `http://127.0.0.1:8787`; the page shows every agent offline when it is down). A project name appears next to an agent only when it matches one of the `OCC_GITHUB_OWNER` account's public GitHub repositories (list refreshed hourly); pane text, titles, folders and branches never leave the server.
 
 ### `imessage` — Toggle iMessage for Streaming
 

@@ -5,13 +5,14 @@ the script that imports them. Nothing here holds a token or key.
 
 | File | What it is |
 | --- | --- |
-| `setup/commands.json` | Custom commands `!commands`, `!socials`, `!discord`, `!lurk`, `!rowing`, `!voice`, and an override that turns Firebot's own `!commands` off |
+| `setup/commands.json` | Custom commands `!commands`, `!socials`, `!discord`, `!lurk`, `!rowing`, `!voice`, `!now`, `!project`, and an override that turns Firebot's own `!commands` off |
 | `setup/events.json` | Overlay alerts for follow, raid, sub, gift (community and single) and cheer |
 | `setup/effectqueues.json` | One effect queue that runs the alerts one after another, so banners never cover each other |
 | `setup/timers.json` | One timer: every 20 minutes, after at least 10 chat lines, rotates `!socials` and `!commands` |
 | `setup/counters.json` | The counter that remembers which one the timer posted last |
 | `setup/settings.json` | Switches overlay instances on so alerts reach the `Stream 1080p` overlay |
 | `rowing-snapshot.py` | What `!rowing` runs: reads the PM5 bridge and prints one chat line |
+| `now-command.py` | What `!now` and `!project` run: sets and reads the line behind the control center's Now overlay |
 | `build-setup.py` | Generates `setup/*.json` (edit this, not the JSON; `--check` fails if stale) |
 | `install.py` | Imports the setup into a profile |
 | `tests/` | `python3 firebot/tests/test_firebot_setup.py` |
@@ -38,6 +39,14 @@ the script that imports them. Nothing here holds a token or key.
   the bridge on the tailnet for its latest reading. It says nobody is rowing
   when the bridge is silent or the erg is not linked, and that the feed is not
   reachable when the bridge is down.
+- **`!now <text>`** (streamer only) sets the line on the control center's
+  `/now` overlay; **`!project`** (anyone) says what it currently holds.
+  `now-command.py` talks to `http://127.0.0.1:7400/api/now` (override with
+  `OCC_NOW_URL`), so Firebot and the control center must run on the same
+  machine: the control center refuses writes from anywhere else. Firebot
+  hands the text over percent-encoded (`$urlEncode`), so nothing a viewer
+  types reaches the program's argument parsing. Text is one line of at most
+  80 characters. The importer copies the script beside `rowing-snapshot.py`.
 - **Timer** runs only while live (`onlyWhenLive`), so it never posts offline.
 - Commands have a 10-15 second shared cooldown and a 30 second per-viewer one.
 

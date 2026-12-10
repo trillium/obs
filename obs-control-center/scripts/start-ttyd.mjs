@@ -6,12 +6,18 @@ const TTYD_BIN = "/opt/homebrew/bin/ttyd";
 const LAUNCH_SCRIPT = "/Users/trilliumsmith/code/chrote/terminal-launch.sh";
 
 function start() {
-	const proc = spawn(TTYD_BIN, ["-W", "-p", String(TTYD_PORT), "-a", LAUNCH_SCRIPT], {
-		stdio: "ignore",
-		detached: true,
-	});
+	const proc = spawn(
+		TTYD_BIN,
+		["-W", "-p", String(TTYD_PORT), "-a", LAUNCH_SCRIPT],
+		{
+			stdio: "ignore",
+			detached: true,
+		},
+	);
 
-	proc.on("error", (err) => console.error("[ttyd] failed to start:", err.message));
+	proc.on("error", (err) =>
+		console.error("[ttyd] failed to start:", err.message),
+	);
 	proc.unref();
 	console.log(`[ttyd] started on :${TTYD_PORT}`);
 }

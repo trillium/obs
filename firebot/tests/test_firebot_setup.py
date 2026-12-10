@@ -50,8 +50,21 @@ class SetupFiles(unittest.TestCase):
         triggers = {c["trigger"] for c in commands["customCommands"].values()}
         # !uptime is Firebot's own system command and stays untouched.
         self.assertEqual(triggers, {"!commands", "!socials", "!discord", "!lurk",
-                                    "!rowing", "!voice"})
+                                    "!rowing", "!voice", "!now", "!project"})
         self.assertNotIn("firebot:uptime", commands["systemCommandOverrides"])
+
+    def test_now_is_streamer_only_and_project_is_for_anyone(self):
+        # OBS-22 agent-overlay: "!now <text> (captain) and !project (anyone)".
+        cmds = {c["trigger"]: c for c in read("commands.json")["customCommands"].values()}
+        (restriction,) = cmds["!now"]["restrictionData"]["restrictions"]
+        self.assertEqual((restriction["type"], restriction["mode"], restriction["roleIds"]),
+                         ("firebot:permissions", "roles", ["broadcaster"]))
+        self.assertEqual(cmds["!project"]["restrictionData"]["restrictions"], [])
+
+    def test_now_passes_the_viewers_words_url_encoded(self):
+        now = next(c for c in read("commands.json")["customCommands"].values()
+                   if c["trigger"] == "!now")
+        self.assertIn("set $urlEncode[$arg[all]]", now["effects"]["list"][0]["programArgs"])
 
     def test_system_commands_would_clash_so_it_is_switched_off(self):
         override = read("commands.json")["systemCommandOverrides"]["firebot:commandlist"]
@@ -78,7 +91,7 @@ class SetupFiles(unittest.TestCase):
         listing = next(c for c in cmds if c["trigger"] == "!commands")
         text = listing["effects"]["list"][0]["message"]
         self.assertNotIn("!discord", text)
-        for trigger in ("!socials", "!lurk", "!rowing", "!voice", "!uptime"):
+        for trigger in ("!socials", "!lurk", "!rowing", "!voice", "!uptime", "!now", "!project"):
             self.assertIn(trigger, text)
 
     def test_timer_is_every_20_minutes_after_10_chat_lines(self):
@@ -137,7 +150,9 @@ class SetupFiles(unittest.TestCase):
             used |= {n["type"] for n in walk(read(name))
                      if isinstance(n, dict) and str(n.get("type", "")).startswith("firebot:")
                      and "id" in n and "list" not in n and "conditions" not in n}
-        self.assertLessEqual(used - {"firebot:custom"}, known)
+        # firebot:custom is a condition type and firebot:permissions a command
+        # restriction type; neither is an effect.
+        self.assertLessEqual(used - {"firebot:custom", "firebot:permissions"}, known)
 
     def test_overlay_instances_switched_on_for_stream_1080p(self):
         # Without this Firebot sends the HTML effect untagged and the overlay
@@ -225,7 +240,7 @@ class Installer(unittest.TestCase):
         self.assertTrue((backups[0] / "auth-twitch.json").exists())
         cmds = json.loads((self.profile / "chat/commands.json").read_text())["customCommands"]
         self.assertIn("mine", cmds)  # the streamer's own command survives
-        self.assertEqual(len(cmds), 7)
+        self.assertEqual(len(cmds), 9)
         self.assertFalse(self.lock.exists())
         self.assertTrue(self.dest.exists())
 
@@ -281,6 +296,15 @@ class Installer(unittest.TestCase):
         program = rowing["effects"]["list"][0]
         self.assertEqual(Path(program["programArgs"]).name, "rowing-snapshot.py")
         self.assertNotIn("__HOME__", json.dumps(cmds))
+
+    def test_now_scripts_are_installed_beside_the_rowing_script(self):
+        self.run_install()
+        self.assertTrue((self.dest.parent / "now-command.py").exists())
+        cmds = json.loads((self.profile / "chat/commands.json").read_text())["customCommands"]
+        for trigger in ("!now", "!project"):
+            command = next(c for c in cmds.values() if c["trigger"] == trigger)
+            program = command["effects"]["list"][0]
+            self.assertIn("/.local/share/firebot-basics/now-command.py", program["programArgs"])
 
 
 def serve_once(payload):
@@ -347,6 +371,74 @@ class RowingSnapshot(unittest.TestCase):
                              capture_output=True, text=True)
         self.assertEqual(out.returncode, 0)
         self.assertIn("not reachable", out.stdout)
+
+
+class NowCommand(unittest.TestCase):
+    """now-command.py against a stand-in for the control center's /api/now."""
+
+    def setUp(self):
+        import http.server
+        self.state = {"text": ""}
+        state = self.state
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def respond(self, code, body):
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("content-type", "application/json")
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                self.respond(200, state)
+
+            def do_POST(self):
+                text = json.loads(self.rfile.read(int(self.headers["content-length"])))["text"]
+                state["text"] = text
+                self.respond(200, state)
+
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = "http://127.0.0.1:%d/api/now" % self.server.server_port
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def run_script(self, *args, url=None):
+        out = subprocess.run([sys.executable, str(FIREBOT / "now-command.py"), *args],
+                             capture_output=True, text=True,
+                             env={"OCC_NOW_URL": url or self.url, "PATH": "/usr/bin"})
+        self.assertEqual(out.returncode, 0)
+        return out.stdout.strip()
+
+    def test_set_stores_the_decoded_line_and_show_reads_it_back(self):
+        self.run_script("set", "fixing%20the%20%22Now%22%20overlay%20%26%20more")
+        self.assertEqual(self.state["text"], 'fixing the "Now" overlay & more')
+        self.assertEqual(self.run_script("show"), 'Working on: fixing the "Now" overlay & more')
+
+    def test_show_with_nothing_set(self):
+        self.assertIn("has not said", self.run_script("show"))
+
+    def test_set_without_text_prints_usage_and_stores_nothing(self):
+        self.assertIn("Usage: !now", self.run_script("set"))
+        self.assertEqual(self.state["text"], "")
+
+    def test_text_over_80_characters_is_refused_before_sending(self):
+        self.assertIn("limit is 80", self.run_script("set", "x" * 81))
+        self.assertEqual(self.state["text"], "")
+
+    def test_unreachable_overlay_prints_a_line_and_exits_zero(self):
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        free = sock.getsockname()[1]
+        sock.close()
+        dead = "http://127.0.0.1:%d/api/now" % free
+        self.assertIn("not reachable", self.run_script("show", url=dead))
+        self.assertIn("not reachable", self.run_script("set", "hello", url=dead))
 
 
 if __name__ == "__main__":

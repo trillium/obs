@@ -30,6 +30,7 @@ HERE = Path(__file__).resolve().parent
 SETUP = HERE / "setup"
 DEFAULT_DATA = Path.home() / "Library/Application Support/Firebot/v5"
 DEFAULT_LOCK = Path.home() / ".local/state/stream-edits.lock"
+NOW_SCRIPT = "now-command.py"  # installed beside the rowing script
 SNAPSHOT_DEST = Path.home() / ".local/share/firebot-basics/rowing-snapshot.py"
 HOME_TOKEN = "__HOME__"
 FIREBOT_BINARY = "Firebot.app/Contents/MacOS/Firebot v5"
@@ -237,6 +238,7 @@ def main():
                 for target, _ in plan:
                     print("would write", target)
                 print("would copy", HERE / "rowing-snapshot.py", "->", args.rowing_script_dest)
+                print("would copy", HERE / NOW_SCRIPT, "->", args.rowing_script_dest.parent / NOW_SCRIPT)
                 return 0
             backup = backup_profile(profile, args.data_dir)
             print("backup:", backup)
@@ -246,6 +248,8 @@ def main():
             args.rowing_script_dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(HERE / "rowing-snapshot.py", args.rowing_script_dest)
             print("installed", args.rowing_script_dest)
+            shutil.copy2(HERE / NOW_SCRIPT, args.rowing_script_dest.parent / NOW_SCRIPT)
+            print("installed", args.rowing_script_dest.parent / NOW_SCRIPT)
     except InstallError as exc:
         print("install.py: " + str(exc), file=sys.stderr)
         return 2
