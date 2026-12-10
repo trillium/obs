@@ -245,3 +245,20 @@ Kept state after the OBS health fixes. Keys and token-bearing URLs are never wri
 ## Pre-Stream Checklist
 
 See [PRE-STREAM.md](PRE-STREAM.md).
+
+## GitHub activity toasts
+
+The control center polls GitHub's public events for one account (no webhooks,
+no relay) and shows a push to a default branch, a merged pull request, a
+release, a new issue, a star or a fork as a 6-second toast. Add
+`http://localhost:7400/github-toast` as a browser source sized about
+420 x 100 px at the bottom of the chat column. Only public repositories appear.
+
+Environment for `npm start`:
+
+- `GITHUB_USER` (required): the account to follow.
+- `GITHUB_TOKEN` (optional): read-only token; raises the limit from 60 to 5000
+  calls an hour. Keep it on the machine that runs the control center.
+- `GITHUB_CHAT=1` (optional): also post one chat line for a release or merged
+  pull request, at most one a minute, through Firebot's local API at
+  `FIREBOT_URL` (default `http://127.0.0.1:7472`). Off by default.
