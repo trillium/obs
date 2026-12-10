@@ -21,6 +21,7 @@ Run through before every stream.
 ## OBS
 
 - [ ] Open OBS, verify correct scene collection is loaded
+- [ ] RØDE Connect app running with the Wireless GO II connected (OBS takes the mic from the `RØDE Connect Stream` device; it is the only mic)
 - [ ] Check audio levels — mic peaking around -10 to -20 dB
 - [ ] Verify webcam framing
 - [ ] Confirm stream keys are set for all platforms
