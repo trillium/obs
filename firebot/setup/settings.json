@@ -1,0 +1,8 @@
+{
+  "settings": {
+    "useOverlayInstances": true,
+    "overlayInstances": [
+      "Stream 1080p"
+    ]
+  }
+}

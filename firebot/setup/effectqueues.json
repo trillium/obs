@@ -1,0 +1,10 @@
+{
+  "afd09492-b275-5e77-8abf-0d2515820f8e": {
+    "id": "afd09492-b275-5e77-8abf-0d2515820f8e",
+    "name": "Stream alerts",
+    "mode": "custom",
+    "active": true,
+    "runEffectsImmediatelyWhenPaused": false,
+    "sortTags": []
+  }
+}

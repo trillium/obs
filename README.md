@@ -8,6 +8,7 @@ Streaming tools, scenes, overlays, and utilities for dual-streaming to YouTube a
 obs/
 ├── go-live.py          # Post go-live announcements (Bluesky, Twitter, Discord)
 ├── PRE-STREAM.md       # Pre-stream checklist (grow over time)
+├── firebot/            # Firebot alerts, chat commands, timer and the importer
 ├── scripts/            # Local CLI tools (imessage toggle, stream-mode, etc.)
 ├── obs-listener/       # OBS WebSocket listener (Next.js app)
 ├── obs-person-blur/    # Person Blur OBS filter plugin (C, CMake) and its bundle script
@@ -23,6 +24,10 @@ obs/
 ### `obs-person-blur` — Person Blur filter for OBS
 
 Keeps the speaker sharp and blurs the rest of a webcam source. `obs-person-blur/scripts/build-bundle.sh` builds an ad-hoc signed `person-blur.plugin` for OBS 32 on Apple silicon. See [obs-person-blur/README.md](obs-person-blur/README.md).
+
+### `firebot` — Alerts, Chat Commands and a Timer
+
+Setup files and an importer for Firebot's follow/raid alerts, `!socials`, `!commands`, `!lurk`, `!rowing`, `!voice`, and a rotating chat timer. See [firebot/README.md](firebot/README.md).
 
 ### `imessage` — Toggle iMessage for Streaming
 
@@ -138,7 +143,10 @@ Firebot is open source (`crowbartools/Firebot`, cloned under
   effects, commands, counters… no overlays). The overlay page picks its
   instance from `?instance=<Name>` (`src/resources/overlay/js/main.js`).
 - Instances are plain strings: `profiles/Main/settings.json →
-  OverlayInstances: string[]`.
+  settings.overlayInstances: string[]`. Firebot 5.66.7 also tags effects such as
+  HTML with their instance only when `settings.useOverlayInstances` is `true`;
+  otherwise the instance's overlay page drops them (a top-level
+  `OverlayInstances` key is not read). `firebot/install.py` sets both.
 - Widgets are single records in `profiles/Main/overlay-widgets.json` keyed by
   id, shaped as `OverlayWidgetConfig`
   (`{id, name, type: "firebot:chat", active, position: {x,y,width,height},

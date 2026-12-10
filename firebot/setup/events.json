@@ -1,0 +1,196 @@
+{
+  "mainEvents": [
+    {
+      "id": "7b58fb55-7a68-56ae-bc6a-01020b82c41a",
+      "name": "Alert: New Follower",
+      "active": true,
+      "sourceId": "twitch",
+      "eventId": "follow",
+      "effects": {
+        "id": "8a32fc2d-5164-580c-8b9e-3c00f4f414d1",
+        "list": [
+          {
+            "id": "da583011-672c-505a-b50a-753d00c57dd4",
+            "type": "firebot:html",
+            "active": true,
+            "html": "<div class=\"fbb-alert-follow\" style=\"position:absolute;left:380px;top:40px;width:1160px;min-height:130px;box-sizing:border-box;padding:18px 44px;background:rgba(18,18,28,.92);border:4px solid #4cc9f0;border-radius:22px;box-shadow:0 8px 30px rgba(0,0,0,.5);color:#fff;font-family:-apple-system,'Helvetica Neue',Arial,sans-serif\"><div style=\"font-size:26px;font-weight:700;letter-spacing:6px;color:#4cc9f0\">NEW FOLLOWER</div><div style=\"font-size:56px;font-weight:800;line-height:1.15\">$encodeForHtml[$userDisplayName]</div><div style=\"font-size:30px;color:#cfd2dc;margin-top:6px\">Thanks for following!</div></div>",
+            "length": 8,
+            "removal": "fbb-alert-follow",
+            "enterAnimation": "fadeInDown",
+            "enterDuration": "1",
+            "inbetweenAnimation": "none",
+            "inbetweenDelay": "",
+            "inbetweenDuration": "",
+            "inbetweenRepeat": "",
+            "exitAnimation": "fadeOutUp",
+            "exitDuration": "1",
+            "overlayInstance": "Stream 1080p"
+          }
+        ],
+        "queue": "afd09492-b275-5e77-8abf-0d2515820f8e",
+        "queueDuration": 10,
+        "queuePriority": "none"
+      }
+    },
+    {
+      "id": "3a577c25-030b-53f9-adf4-701cf370b7fc",
+      "name": "Alert: Incoming Raid",
+      "active": true,
+      "sourceId": "twitch",
+      "eventId": "raid",
+      "effects": {
+        "id": "7c9e4203-edfe-5b5a-a4ac-49814ba31499",
+        "list": [
+          {
+            "id": "6d0feb28-9392-590c-9ab0-79234152a39f",
+            "type": "firebot:html",
+            "active": true,
+            "html": "<div class=\"fbb-alert-raid\" style=\"position:absolute;left:380px;top:40px;width:1160px;min-height:130px;box-sizing:border-box;padding:18px 44px;background:rgba(18,18,28,.92);border:4px solid #f72585;border-radius:22px;box-shadow:0 8px 30px rgba(0,0,0,.5);color:#fff;font-family:-apple-system,'Helvetica Neue',Arial,sans-serif\"><div style=\"font-size:26px;font-weight:700;letter-spacing:6px;color:#f72585\">INCOMING RAID</div><div style=\"font-size:56px;font-weight:800;line-height:1.15\">$encodeForHtml[$userDisplayName]</div><div style=\"font-size:30px;color:#cfd2dc;margin-top:6px\">raiding with $raidViewerCount viewers</div></div>",
+            "length": 8,
+            "removal": "fbb-alert-raid",
+            "enterAnimation": "fadeInDown",
+            "enterDuration": "1",
+            "inbetweenAnimation": "none",
+            "inbetweenDelay": "",
+            "inbetweenDuration": "",
+            "inbetweenRepeat": "",
+            "exitAnimation": "fadeOutUp",
+            "exitDuration": "1",
+            "overlayInstance": "Stream 1080p"
+          }
+        ],
+        "queue": "afd09492-b275-5e77-8abf-0d2515820f8e",
+        "queueDuration": 10,
+        "queuePriority": "high"
+      }
+    },
+    {
+      "id": "6e7b2cbc-0dd6-576d-b202-7ee5db44e4e0",
+      "name": "Alert: New Subscriber",
+      "active": false,
+      "sourceId": "twitch",
+      "eventId": "sub",
+      "effects": {
+        "id": "9cc4487b-0fda-5de8-a8bf-e3b6d55a06d9",
+        "list": [
+          {
+            "id": "c80533d3-cf06-5b50-bab9-938166d8b68a",
+            "type": "firebot:html",
+            "active": true,
+            "html": "<div class=\"fbb-alert-sub\" style=\"position:absolute;left:380px;top:40px;width:1160px;min-height:130px;box-sizing:border-box;padding:18px 44px;background:rgba(18,18,28,.92);border:4px solid #b388ff;border-radius:22px;box-shadow:0 8px 30px rgba(0,0,0,.5);color:#fff;font-family:-apple-system,'Helvetica Neue',Arial,sans-serif\"><div style=\"font-size:26px;font-weight:700;letter-spacing:6px;color:#b388ff\">NEW SUBSCRIBER</div><div style=\"font-size:56px;font-weight:800;line-height:1.15\">$encodeForHtml[$userDisplayName]</div><div style=\"font-size:30px;color:#cfd2dc;margin-top:6px\">Thanks for subscribing!</div></div>",
+            "length": 8,
+            "removal": "fbb-alert-sub",
+            "enterAnimation": "fadeInDown",
+            "enterDuration": "1",
+            "inbetweenAnimation": "none",
+            "inbetweenDelay": "",
+            "inbetweenDuration": "",
+            "inbetweenRepeat": "",
+            "exitAnimation": "fadeOutUp",
+            "exitDuration": "1",
+            "overlayInstance": "Stream 1080p"
+          }
+        ],
+        "queue": "afd09492-b275-5e77-8abf-0d2515820f8e",
+        "queueDuration": 10,
+        "queuePriority": "none"
+      }
+    },
+    {
+      "id": "fa577d25-e05b-5dbc-98ad-41216994af4a",
+      "name": "Alert: Gift Subs",
+      "active": false,
+      "sourceId": "twitch",
+      "eventId": "community-subs-gifted",
+      "effects": {
+        "id": "bc6bc142-5bb3-5de8-b8a8-8acaf1e2afac",
+        "list": [
+          {
+            "id": "f0b28c65-adf4-51bc-afee-8b690a182327",
+            "type": "firebot:html",
+            "active": true,
+            "html": "<div class=\"fbb-alert-gift-community\" style=\"position:absolute;left:380px;top:40px;width:1160px;min-height:130px;box-sizing:border-box;padding:18px 44px;background:rgba(18,18,28,.92);border:4px solid #ffb703;border-radius:22px;box-shadow:0 8px 30px rgba(0,0,0,.5);color:#fff;font-family:-apple-system,'Helvetica Neue',Arial,sans-serif\"><div style=\"font-size:26px;font-weight:700;letter-spacing:6px;color:#ffb703\">GIFT SUBS</div><div style=\"font-size:56px;font-weight:800;line-height:1.15\">$encodeForHtml[$userDisplayName]</div><div style=\"font-size:30px;color:#cfd2dc;margin-top:6px\">gifted $giftCount subs to the community</div></div>",
+            "length": 8,
+            "removal": "fbb-alert-gift-community",
+            "enterAnimation": "fadeInDown",
+            "enterDuration": "1",
+            "inbetweenAnimation": "none",
+            "inbetweenDelay": "",
+            "inbetweenDuration": "",
+            "inbetweenRepeat": "",
+            "exitAnimation": "fadeOutUp",
+            "exitDuration": "1",
+            "overlayInstance": "Stream 1080p"
+          }
+        ],
+        "queue": "afd09492-b275-5e77-8abf-0d2515820f8e",
+        "queueDuration": 10,
+        "queuePriority": "none"
+      }
+    },
+    {
+      "id": "20392ee0-7027-5eb0-81de-3b83f2c23ecf",
+      "name": "Alert: Gift Sub",
+      "active": false,
+      "sourceId": "twitch",
+      "eventId": "subs-gifted",
+      "effects": {
+        "id": "7ae281b9-d91d-5a34-a846-cc339510746c",
+        "list": [
+          {
+            "id": "3eed8b87-5f29-5181-89b8-55951daaaca9",
+            "type": "firebot:html",
+            "active": true,
+            "html": "<div class=\"fbb-alert-gift-single\" style=\"position:absolute;left:380px;top:40px;width:1160px;min-height:130px;box-sizing:border-box;padding:18px 44px;background:rgba(18,18,28,.92);border:4px solid #ffb703;border-radius:22px;box-shadow:0 8px 30px rgba(0,0,0,.5);color:#fff;font-family:-apple-system,'Helvetica Neue',Arial,sans-serif\"><div style=\"font-size:26px;font-weight:700;letter-spacing:6px;color:#ffb703\">GIFT SUB</div><div style=\"font-size:56px;font-weight:800;line-height:1.15\">$encodeForHtml[$userDisplayName]</div><div style=\"font-size:30px;color:#cfd2dc;margin-top:6px\">gifted a sub to $encodeForHtml[$giftReceiverUsername]</div></div>",
+            "length": 8,
+            "removal": "fbb-alert-gift-single",
+            "enterAnimation": "fadeInDown",
+            "enterDuration": "1",
+            "inbetweenAnimation": "none",
+            "inbetweenDelay": "",
+            "inbetweenDuration": "",
+            "inbetweenRepeat": "",
+            "exitAnimation": "fadeOutUp",
+            "exitDuration": "1",
+            "overlayInstance": "Stream 1080p"
+          }
+        ],
+        "queue": "afd09492-b275-5e77-8abf-0d2515820f8e",
+        "queueDuration": 10,
+        "queuePriority": "none"
+      }
+    },
+    {
+      "id": "b58eca57-f2db-5417-9368-00450e940417",
+      "name": "Alert: Cheer",
+      "active": false,
+      "sourceId": "twitch",
+      "eventId": "cheer",
+      "effects": {
+        "id": "98779af5-cdc3-5fec-a952-6e883369a3c2",
+        "list": [
+          {
+            "id": "6aa8e641-9596-5322-9ab8-600ee80c87db",
+            "type": "firebot:html",
+            "active": true,
+            "html": "<div class=\"fbb-alert-cheer\" style=\"position:absolute;left:380px;top:40px;width:1160px;min-height:130px;box-sizing:border-box;padding:18px 44px;background:rgba(18,18,28,.92);border:4px solid #06d6a0;border-radius:22px;box-shadow:0 8px 30px rgba(0,0,0,.5);color:#fff;font-family:-apple-system,'Helvetica Neue',Arial,sans-serif\"><div style=\"font-size:26px;font-weight:700;letter-spacing:6px;color:#06d6a0\">CHEER</div><div style=\"font-size:56px;font-weight:800;line-height:1.15\">$encodeForHtml[$userDisplayName]</div><div style=\"font-size:30px;color:#cfd2dc;margin-top:6px\">cheered $cheerBitsAmount bits</div></div>",
+            "length": 8,
+            "removal": "fbb-alert-cheer",
+            "enterAnimation": "fadeInDown",
+            "enterDuration": "1",
+            "inbetweenAnimation": "none",
+            "inbetweenDelay": "",
+            "inbetweenDuration": "",
+            "inbetweenRepeat": "",
+            "exitAnimation": "fadeOutUp",
+            "exitDuration": "1",
+            "overlayInstance": "Stream 1080p"
+          }
+        ],
+        "queue": "afd09492-b275-5e77-8abf-0d2515820f8e",
+        "queueDuration": 10,
+        "queuePriority": "none"
+      }
+    }
+  ]
+}
