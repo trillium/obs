@@ -33,15 +33,7 @@ export interface RepoInfo {
 export interface EventPayload {
 	action?: string;
 	ref?: string;
-	size?: number;
-	number?: number;
-	commits?: unknown[];
-	pull_request?: {
-		merged?: boolean;
-		number: number;
-		title: string;
-		html_url?: string;
-	};
+	pull_request?: { number: number };
 	release?: { name?: string; tag_name: string; html_url?: string };
 	issue?: { number: number; title: string; html_url?: string };
 }

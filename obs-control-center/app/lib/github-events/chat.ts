@@ -2,6 +2,15 @@ import type { Toast } from "./types.ts";
 
 export const CHAT_INTERVAL_MS = 60_000;
 
+/**
+ * Firebot expands $variables in every effect string, including $readFile,
+ * $readApi and $runEffect, which have no trigger limits. A pull request title
+ * is written by anyone, so no $ may reach Firebot.
+ */
+export function noVariables(text: string): string {
+	return text.replaceAll("$", "");
+}
+
 export interface ChatOptions {
 	enabled: boolean;
 	/** Firebot's local API origin. */
@@ -31,13 +40,16 @@ export function createChatPoster(options: ChatOptions) {
 			const res = await doFetch(`${options.firebotUrl}/api/v1/effects`, {
 				method: "POST",
 				headers: { "content-type": "application/json" },
+				signal: AbortSignal.timeout(10_000),
 				body: JSON.stringify({
 					effects: {
 						id: "github-events-chat",
 						list: [
 							{
 								type: "firebot:chat",
-								message: `${toast.title} (${toast.repo}) ${toast.url}`,
+								message: noVariables(
+									`${toast.title} (${toast.repo}) ${toast.url}`,
+								),
 								chatter: "Streamer",
 							},
 						],

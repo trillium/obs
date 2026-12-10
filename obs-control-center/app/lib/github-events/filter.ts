@@ -5,10 +5,15 @@ import type { GithubEvent, RepoInfo, Toast } from "./types.ts";
  * Anything that names a private repository, or whose visibility could not be
  * confirmed (repo === null), is dropped: a leak on stream is worse than a
  * missed toast.
+ *
+ * Since GitHub trimmed Events API payloads (October 2025) a push carries no
+ * commit count and a merged pull request carries no title, so `prTitle` comes
+ * from a separate lookup and may be missing.
  */
 export function toToast(
 	event: GithubEvent,
 	repo: RepoInfo | null,
+	prTitle?: string,
 ): Toast | null {
 	if (event.public === false) return null;
 	if (!repo || repo.private) return null;
@@ -21,21 +26,21 @@ export function toToast(
 	switch (event.type) {
 		case "PushEvent": {
 			if (p.ref !== `refs/heads/${repo.defaultBranch}`) return null;
-			const n: number = p.size ?? p.commits?.length ?? 1;
 			return {
 				...base,
 				kind: "push",
-				title: `Pushed ${n} commit${n === 1 ? "" : "s"} to ${repo.defaultBranch}`,
+				title: `Pushed to ${repo.defaultBranch}`,
 				url: `${home}/commits/${repo.defaultBranch}`,
 			};
 		}
 		case "PullRequestEvent": {
-			if (p.action !== "closed" || !p.pull_request?.merged) return null;
+			const number = p.pull_request?.number;
+			if (p.action !== "merged" || number === undefined) return null;
 			return {
 				...base,
 				kind: "merge",
-				title: `Merged #${p.pull_request.number}: ${p.pull_request.title}`,
-				url: p.pull_request.html_url ?? `${home}/pull/${p.number}`,
+				title: prTitle ? `Merged #${number}: ${prTitle}` : `Merged #${number}`,
+				url: `${home}/pull/${number}`,
 			};
 		}
 		case "ReleaseEvent": {

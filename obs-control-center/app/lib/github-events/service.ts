@@ -29,14 +29,24 @@ export function getService(): Service | null {
 		enabled: process.env.GITHUB_CHAT === "1",
 		firebotUrl: process.env.FIREBOT_URL ?? "http://127.0.0.1:7472",
 	});
+	let inFlight: Promise<void> | null = null;
 	const service: Service = {
 		toasts: [],
-		async tick() {
-			for (const toast of await poller.poll()) {
-				service.toasts.push(toast);
-				service.toasts = service.toasts.slice(-KEEP);
-				await chat(toast);
-			}
+		tick() {
+			// One poll at a time: startup, the interval and a slow GitHub must not overlap.
+			inFlight ??= (async () => {
+				for (const toast of await poller.poll()) {
+					service.toasts.push(toast);
+					service.toasts = service.toasts.slice(-KEEP);
+					// Not awaited: a slow Firebot must not hold up the toasts behind it.
+					void chat(toast);
+				}
+			})()
+				.catch((error) => console.error("[github-events]", error))
+				.finally(() => {
+					inFlight = null;
+				});
+			return inFlight;
 		},
 	};
 	g.__githubEvents = service;

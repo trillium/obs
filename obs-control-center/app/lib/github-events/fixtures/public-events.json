@@ -1,0 +1,184 @@
+{
+	"_source": "Trimmed from live answers of GET https://api.github.com/events read 2026-12 (payload shapes after GitHub's October 2025 trim); account and repo names replaced.",
+	"events": {
+		"push": {
+			"id": "101",
+			"type": "PushEvent",
+			"public": true,
+			"repo": {
+				"id": 1,
+				"name": "octo/obs",
+				"url": "https://api.github.com/repos/octo/obs"
+			},
+			"payload": {
+				"repository_id": 1,
+				"push_id": 53774179522,
+				"ref": "refs/heads/main",
+				"head": "43e589a041b6d33f94b115f54e7d3238d35358aa",
+				"before": "fa6907af485514847d84a1d3fb75e644fd0bc050"
+			}
+		},
+		"pushFeature": {
+			"id": "102",
+			"type": "PushEvent",
+			"public": true,
+			"repo": {
+				"id": 1,
+				"name": "octo/obs",
+				"url": "https://api.github.com/repos/octo/obs"
+			},
+			"payload": {
+				"repository_id": 1,
+				"push_id": 2,
+				"ref": "refs/heads/feat/x",
+				"head": "a",
+				"before": "b"
+			}
+		},
+		"merged": {
+			"id": "103",
+			"type": "PullRequestEvent",
+			"public": true,
+			"repo": {
+				"id": 1,
+				"name": "octo/obs",
+				"url": "https://api.github.com/repos/octo/obs"
+			},
+			"payload": {
+				"action": "merged",
+				"number": 6,
+				"pull_request": {
+					"url": "https://api.github.com/repos/octo/obs/pulls/6",
+					"id": 5745705676,
+					"number": 6,
+					"head": {
+						"ref": "feat/x",
+						"sha": "f26c96b2a033b981f2c3dbb16b7ace748ed6318e",
+						"repo": {
+							"id": 1,
+							"url": "https://api.github.com/repos/octo/obs",
+							"name": "obs"
+						}
+					},
+					"base": {
+						"ref": "main",
+						"sha": "52daf76cf4d33a9d2e9f8ebc77235f9639fc6c23",
+						"repo": {
+							"id": 1,
+							"url": "https://api.github.com/repos/octo/obs",
+							"name": "obs"
+						}
+					}
+				}
+			}
+		},
+		"closedOnly": {
+			"id": "104",
+			"type": "PullRequestEvent",
+			"public": true,
+			"repo": {
+				"id": 1,
+				"name": "octo/obs",
+				"url": "https://api.github.com/repos/octo/obs"
+			},
+			"payload": {
+				"action": "closed",
+				"number": 7,
+				"pull_request": {
+					"url": "https://api.github.com/repos/octo/obs/pulls/6",
+					"id": 5745705676,
+					"number": 7,
+					"head": {
+						"ref": "feat/x",
+						"sha": "f26c96b2a033b981f2c3dbb16b7ace748ed6318e",
+						"repo": {
+							"id": 1,
+							"url": "https://api.github.com/repos/octo/obs",
+							"name": "obs"
+						}
+					},
+					"base": {
+						"ref": "main",
+						"sha": "52daf76cf4d33a9d2e9f8ebc77235f9639fc6c23",
+						"repo": {
+							"id": 1,
+							"url": "https://api.github.com/repos/octo/obs",
+							"name": "obs"
+						}
+					}
+				}
+			}
+		},
+		"release": {
+			"id": "105",
+			"type": "ReleaseEvent",
+			"public": true,
+			"repo": {
+				"id": 1,
+				"name": "octo/obs",
+				"url": "https://api.github.com/repos/octo/obs"
+			},
+			"payload": {
+				"action": "published",
+				"release": {
+					"id": 1,
+					"name": "One",
+					"tag_name": "v1.0.0",
+					"html_url": "https://github.com/octo/obs/releases/tag/v1.0.0",
+					"draft": false,
+					"prerelease": false
+				}
+			}
+		},
+		"issue": {
+			"id": "106",
+			"type": "IssuesEvent",
+			"public": true,
+			"repo": {
+				"id": 1,
+				"name": "octo/obs",
+				"url": "https://api.github.com/repos/octo/obs"
+			},
+			"payload": {
+				"action": "opened",
+				"issue": {
+					"id": 2,
+					"number": 3,
+					"title": "Bug",
+					"html_url": "https://github.com/octo/obs/issues/3",
+					"state": "open"
+				}
+			}
+		},
+		"star": {
+			"id": "107",
+			"type": "WatchEvent",
+			"public": true,
+			"repo": {
+				"id": 1,
+				"name": "octo/other",
+				"url": "https://api.github.com/repos/octo/other"
+			},
+			"payload": {
+				"action": "started"
+			}
+		},
+		"fork": {
+			"id": "108",
+			"type": "ForkEvent",
+			"public": true,
+			"repo": {
+				"id": 1,
+				"name": "octo/other",
+				"url": "https://api.github.com/repos/octo/other"
+			},
+			"payload": {
+				"action": "forked",
+				"forkee": {
+					"full_name": "me/other",
+					"html_url": "https://github.com/me/other"
+				}
+			}
+		}
+	}
+}
