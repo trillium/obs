@@ -52,10 +52,11 @@ Do this only when **not live**, with **Firebot quit**.
    python3 firebot/install.py --confirmed-offline
    ```
 
-`install.py` refuses unless you pass `--confirmed-offline`, refuses while
-Firebot runs, takes the shared stream-edit lock
-(`~/.local/state/stream-edits.lock`, made with `mkdir`; pass `--lock-held`
-if your session already holds it), copies the whole profile to
+`install.py` refuses unless you pass `--confirmed-offline`, takes the shared
+stream-edit lock first (`~/.local/state/stream-edits.lock`, made with `mkdir`;
+pass `--lock-held` if your session already holds it), refuses while any
+Firebot runs (a test copy on a scratch folder counts), copies the whole
+profile to
 `~/Library/Application Support/Firebot/v5/backups/firebot-basics-<time>/Main`
 (this copy holds Twitch sign-in data: keep it out of git), then merges. It
 replaces its own records by id, keeps your other commands, events and timers,
@@ -73,7 +74,7 @@ every overlay effect you add that instance.
 
 `--no-chat` imports a chat-silent copy (every Chat effect becomes a log line)
 for local tests, with `--data-dir` pointing at a scratch copy of the data
-folder. Launch a test Firebot against it with a dummy first argument, because
+folder. Quit every Firebot before each import, then launch a test Firebot against it with a dummy first argument, because
 Firebot skips the first one:
 
 ```bash

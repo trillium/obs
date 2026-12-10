@@ -149,11 +149,21 @@ class Installer(unittest.TestCase):
         self.dest = self.tmp / "share/rowing-snapshot.py"
 
     def run_install(self, *extra, confirmed=True):
-        cmd = [sys.executable, str(FIREBOT / "install.py"), "--data-dir", str(self.data),
-               "--lock-dir", str(self.lock), "--rowing-script-dest", str(self.dest), *extra]
+        args = ["--data-dir", str(self.data), "--lock-dir", str(self.lock),
+                "--rowing-script-dest", str(self.dest), *extra]
         if confirmed:
-            cmd.append("--confirmed-offline")
-        return subprocess.run(cmd, capture_output=True, text=True)
+            args.append("--confirmed-offline")
+        # Runs install.py's main with the process check stubbed, so these tests
+        # pass on a computer where Firebot is open; the check itself is covered
+        # by test_any_firebot_process_blocks_the_import.
+        child = ("import importlib.util, sys\n"
+                 "spec = importlib.util.spec_from_file_location('install_child', sys.argv[1])\n"
+                 "mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)\n"
+                 "mod.firebot_running = lambda ps_output=None: False\n"
+                 "sys.argv = ['install.py'] + sys.argv[2:]\n"
+                 "sys.exit(mod.main())\n")
+        return subprocess.run([sys.executable, "-c", child, str(FIREBOT / "install.py"), *args],
+                              capture_output=True, text=True)
 
     def test_refuses_without_offline_confirmation(self):
         out = self.run_install(confirmed=False)
