@@ -5,12 +5,13 @@ the script that imports them. Nothing here holds a token or key.
 
 | File | What it is |
 | --- | --- |
-| `setup/commands.json` | Custom commands `!commands`, `!socials`, `!discord`, `!lurk`, `!rowing`, `!voice`, and an override that turns Firebot's own `!commands` off |
+| `setup/commands.json` | Custom commands `!commands`, `!socials`, `!discord`, `!lurk`, `!rowing`, `!voice`, the chat-control commands `!cam`, `!code`, `!chat` and `!goal`, and an override that turns Firebot's own `!commands` off |
 | `setup/events.json` | Overlay alerts for follow, raid, sub, gift (community and single) and cheer |
 | `setup/effectqueues.json` | One effect queue that runs the alerts one after another, so banners never cover each other |
 | `setup/timers.json` | One timer: every 20 minutes, after at least 10 chat lines, rotates `!socials` and `!commands` |
 | `setup/counters.json` | The counter that remembers which one the timer posted last |
 | `setup/presets.json` | Two Firebot preset effect lists, `Chat control: switch scene` and `Chat control: set rowing goal`, that `!cam`, `!code`, `!chat` and `!goal` run |
+| `setup/currency.json` | The `Stream Points` currency viewers earn by watching and spend on chat control |
 | `setup/settings.json` | Switches overlay instances on so alerts reach the `Stream 1080p` overlay |
 | (in `commands.json`, `events.json`) | Co-working commands `!timer`, `!task`, `!done`, `!drop`, `!mytask`, `!clear`, and a stream-online event that resets the co-working page; see Co-working below |
 | `rowing-snapshot.py` | What `!rowing` runs: reads the PM5 bridge and prints one chat line |
@@ -20,8 +21,8 @@ the script that imports them. Nothing here holds a token or key.
 
 `!uptime` is Firebot's own command and stays as it is.
 
-`install.py` also connects
-Firebot's OBS integration to obs-websocket (see Chat control).
+`install.py` also connects Firebot's OBS integration to obs-websocket (see
+Chat control).
 
 ## What each piece does
 
@@ -44,7 +45,7 @@ Firebot's OBS integration to obs-websocket (see Chat control).
   when the bridge is silent or the erg is not linked, and that the feed is not
   reachable when the bridge is down.
 - **Timer** runs only while live (`onlyWhenLive`), so it never posts offline.
-- Commands have a 10-15 second shared cooldown and a 30 second per-viewer one, except the co-working commands: 0-2 seconds shared and 0-10 seconds per viewer.
+- Commands have a 10-15 second shared cooldown and a 30 second per-viewer one, except the co-working commands (0-2 seconds shared and 0-10 seconds per viewer) and the four chat-control commands, which use the shared 2-minute cooldown described under Chat control.
 
 ## Co-working
 
@@ -77,22 +78,33 @@ By hand: `curl -X POST 'localhost:7400/api/cowork?action=start&format=text'`.
 | `!cam` | switches OBS to `[1080p] Chat + Cam` |
 | `!code` | switches to `[1080p] Screen Share` |
 | `!chat` | switches to `[1080p] Screen + Side` |
-| `!goal <metres>` | sends `PUT /api/options` with `{"targets": {"distance_m": N}}` to the PM5 bridge, for N from 1000 to 10000 whole metres; anything else gets one chat line asking for 1000 to 10000 |
+| `!goal <metres>` | sends `PUT /api/options` with `{"targets": {"distance_m": N}}` to the PM5 bridge, for N from 1000 to 10000 whole metres; anything else gets one chat line asking for 1000 to 10000 (at most one per viewer every 30 seconds); if the bridge is down the goal stays and one line says the rowing feed is not reachable |
 
 - **Guard.** Nothing happens, and nothing is said, while OBS's current scene
   name contains `Private`, `Muted`, `Starting Soon`, `Stream Ending` or
   `Displayd` (any capitals), or OBS cannot be read. The check lives in the
   presets, so a channel-point reward that runs a preset gets it too. The scene
   preset also refuses any scene other than the three above.
+- **Price.** Viewers pay in the Firebot currency `Stream Points`, earned by
+  watching: 10 points every 5 minutes while live (about 120 an hour). A scene
+  switch costs 50 points and `!goal` costs 100. Points are taken only after the
+  switch or the bridge call went through, never for a refused try. The streamer
+  and mods pay nothing. A viewer short of points, or inside the cooldown, gets no
+  reply. The import adds the currency, or reuses one already named
+  `Stream Points` in the profile. Points accrue only while Firebot is signed in
+  to Twitch. Viewers see the prices in the `!commands` line and their balance with
+  `!stream-points`, the balance command Firebot creates for every currency.
 - **Cooldown.** One shared 2-minute cooldown (the custom variable
   `chatControlCooldown`, expiring after 120 s) covers all four commands. A try
-  that the guard or the number check refuses does not start it. The streamer and
+  that the guard, the number check, the price or a down bridge refuses does not
+  start it. The streamer and
   mods skip it. The commands carry no cooldown of Firebot's own.
 - **Presets for rewards.** Once the channel is a Twitch Affiliate, add a
   channel-point reward whose effect is *Run Effect List > Preset*:
   `Chat control: switch scene` with `sceneName` set to one of the three scene
   names, or `Chat control: set rowing goal` with `metres`. Leave `stampCooldown`
-  empty, so a reward does not use up the chat cooldown.
+  and `cost` empty: a filled `stampCooldown` starts the chat cooldown and a
+  filled `cost` takes Stream Points from the redeemer on top of their channel points.
 - **OBS connection.** The import reads the obs-websocket server password from
   OBS's own config (`~/Library/Application Support/obs-studio/plugin_config/obs-websocket/config.json`)
   and stores it in Firebot's OBS integration settings (the profile's
@@ -125,7 +137,8 @@ pass `--lock-held` if your session already holds it), refuses while any
 Firebot runs (a test copy on a scratch folder counts), copies the whole
 profile to
 `~/Library/Application Support/Firebot/v5/backups/firebot-basics-<time>/Main`
-(this copy holds Twitch sign-in data: keep it out of git), then merges. It
+(this copy holds Twitch sign-in data and, from the second import on, the OBS
+websocket password: keep it out of git), then merges. It
 replaces its own records by id, keeps your other commands, events and timers,
 and keeps the counter's value. It writes the OBS integration settings (above) and copies `rowing-snapshot.py` to
 `~/.local/share/firebot-basics/`.

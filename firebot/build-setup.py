@@ -42,7 +42,6 @@ COWORK_URL = "http://localhost:7400/api/cowork"
 # install.py swaps this for the bridge's address (--bridge-url) so a test can
 # point the goal preset at a bridge on this machine.
 BRIDGE_TOKEN = "__BRIDGE_URL__"
-DEFAULT_BRIDGE_URL = "http://mini1.hippo-tilapia.ts.net:8765"
 
 # Scenes a viewer may switch to, as named in the live OBS scene collection.
 CHAT_SCENES = {
@@ -57,6 +56,18 @@ GOAL_MIN_M, GOAL_MAX_M = 1000, 10000
 CONTROL_COOLDOWN_SECONDS = 120
 CONTROL_COOLDOWN_VARIABLE = "chatControlCooldown"
 CONTROL_ROLES = ["broadcaster", "mod"]
+
+# Viewers pay for chat control with a Firebot currency they earn by watching
+# (the captain's pick on the OBS-22 plan). Earn rate: PAYOUT points every
+# INTERVAL minutes while the channel is live. The streamer and mods pay
+# nothing. Rewards run the presets without a cost.
+CURRENCY_NAME = "Stream Points"
+CURRENCY_ID_TOKEN = "__CURRENCY_ID__"
+CURRENCY_INTERVAL_MINUTES = 5
+CURRENCY_PAYOUT = 10
+COST_SCENE = 50
+COST_GOAL = 100
+REFUSAL_THROTTLE_SECONDS = 30
 
 ROTATION_COUNTER = "firebotBasicsTimerRotation"
 TIMER_INTERVAL_SECONDS = 20 * 60
@@ -336,21 +347,54 @@ def scene_guard_conditions(prefix):
     return conds
 
 
+def custom_variable(name, variable, ttl):
+    return {
+        "id": uid("effect:var-" + name),
+        "type": "firebot:customvariable",
+        "active": True,
+        "name": variable,
+        "variableData": "1",
+        "ttl": ttl,
+        "propertyPath": "",
+    }
+
+
+def after_success(name):
+    """What a try that worked costs, run only once the OBS or bridge call has
+    gone through: start the shared cooldown and take the points, each only
+    when the caller asked (a command does; a reward does not)."""
+    stamp = conditional(
+        "stamp-" + name,
+        [condition("stamp-" + name, "$presetListArg[stampCooldown]", "is", "true")],
+        [custom_variable("stamp-" + name, CONTROL_COOLDOWN_VARIABLE,
+                         CONTROL_COOLDOWN_SECONDS)])
+    roles = [{
+        "id": uid("cond:charge:%s:not-%s" % (name, role)),
+        "type": "firebot:viewerroles",
+        "leftSideValue": "",
+        "comparisonType": "doesn't have role",
+        "rightSideValue": role,
+    } for role in CONTROL_ROLES]
+    charge = conditional(
+        "charge-" + name,
+        [condition("charge-" + name, "$presetListArg[cost]", "matches regex", "^[1-9]")] + roles,
+        [{
+            "id": uid("effect:charge-" + name),
+            "type": "firebot:currency",
+            "active": True,
+            "currency": CURRENCY_ID_TOKEN,
+            "action": "Remove",
+            "target": "individual",
+            "userTarget": "$username",
+            "amount": "$presetListArg[cost]",
+            "sendChat": False,
+        }])
+    return [stamp, charge]
+
+
 def switch_scene_preset():
     allowed = "|".join(re.sub(r"([\\^.|?*+()\[\]{}])", r"\\\1", n)
                        for n in CHAT_SCENES.values())
-    stamp = conditional(
-        "stamp-cooldown",
-        [condition("stamp-cooldown", "$presetListArg[stampCooldown]", "is", "true")],
-        [{
-            "id": uid("effect:stamp-cooldown-scene"),
-            "type": "firebot:customvariable",
-            "active": True,
-            "name": CONTROL_COOLDOWN_VARIABLE,
-            "variableData": "1",
-            "ttl": CONTROL_COOLDOWN_SECONDS,
-            "propertyPath": "",
-        }])
     change = {
         "id": uid("effect:obs-change-scene"),
         "type": "ebiggz:obs-change-scene",
@@ -367,19 +411,22 @@ def switch_scene_preset():
             # as a variable.
             condition("switch:allowed", "$presetListArg[sceneName]", "matches regex",
                       "^(?:" + allowed + ")(?![\\s\\S])")],
-        [change, stamp])
-    return preset("Chat control: switch scene", ["sceneName", "stampCooldown"], [body])
+        [change] + after_success("scene"))
+    return preset("Chat control: switch scene", ["sceneName", "stampCooldown", "cost"], [body])
 
 
 def set_goal_preset():
-    stamp = {
-        "id": uid("effect:stamp-cooldown-goal"),
-        "type": "firebot:customvariable",
+    # Firebot's HTTP effect reports success even when the bridge is down or
+    # refuses; with runEffectsOnError its error list runs, and a bubbling stop
+    # there keeps the cooldown, the charge and "goal set" from running.
+    unreachable = chat("goal-unreachable", "The rowing feed is not reachable right now, "
+                       "so the goal was not changed.")
+    stop = {
+        "id": uid("effect:goal-stop"),
+        "type": "firebot:stop-effect-execution",
         "active": True,
-        "name": CONTROL_COOLDOWN_VARIABLE,
-        "variableData": "1",
-        "ttl": CONTROL_COOLDOWN_SECONDS,
-        "propertyPath": "",
+        "target": "currentList",
+        "bubbleStop": True,
     }
     put = {
         "id": uid("effect:goal-put"),
@@ -389,8 +436,8 @@ def set_goal_preset():
         "method": "PUT",
         "body": '{"targets": {"distance_m": $presetListArg[metres]}}',
         "headers": [{"key": "Content-Type", "value": "application/json"}],
-        "options": {"timeout": 5000, "runEffectsOnError": False},
-        "errorEffects": effect_list("goal-put-error", []),
+        "options": {"timeout": 5000, "runEffectsOnError": True},
+        "errorEffects": effect_list("goal-put-error", [unreachable, stop]),
     }
     metres = "$presetListArg[metres]"
     valid = [
@@ -400,19 +447,21 @@ def set_goal_preset():
         condition("goal:min", metres, "is greater than or equal to", str(GOAL_MIN_M)),
         condition("goal:max", metres, "is less than or equal to", str(GOAL_MAX_M)),
     ]
-    refuse = chat("goal-refused", "Pick a rowing goal from %d to %d metres, like !goal 5000."
-                  % (GOAL_MIN_M, GOAL_MAX_M))
+    # One refusal line per viewer per half minute: a refusal does not start
+    # the shared cooldown, so without this a viewer could make the streamer
+    # account post as fast as they type.
+    refused_var = "chatControlRefused-$userId"
+    refuse = conditional(
+        "goal-refusal-throttle",
+        [condition("goal:refusal-free", "$customVariable[%s, null, free]" % refused_var,
+                   "is", "free")],
+        [chat("goal-refused", "Pick a rowing goal from %d to %d metres, like !goal 5000."
+              % (GOAL_MIN_M, GOAL_MAX_M)),
+         custom_variable("goal-refused", refused_var, REFUSAL_THROTTLE_SECONDS)])
     ok = chat("goal-set", "Rowing goal set to $presetListArg[metres] m.")
-    inner = conditional("goal-valid", valid, [put, stamp_if_asked("goal", stamp), ok], [refuse])
+    inner = conditional("goal-valid", valid, [put] + after_success("goal") + [ok], [refuse])
     outer = conditional("goal-scene", scene_guard_conditions("goal"), [inner])
-    return preset("Chat control: set rowing goal", ["metres", "stampCooldown"], [outer])
-
-
-def stamp_if_asked(name, stamp_effect):
-    return conditional(
-        "stamp-" + name,
-        [condition("stamp-" + name, "$presetListArg[stampCooldown]", "is", "true")],
-        [stamp_effect])
+    return preset("Chat control: set rowing goal", ["metres", "stampCooldown", "cost"], [outer])
 
 
 def preset(name, arg_names, effects):
@@ -436,28 +485,53 @@ def run_preset_effect(key, preset_def, args):
     }
 
 
+def build_currency():
+    currency_id = uid("currency:" + CURRENCY_NAME)
+    return {currency_id: {
+        "id": currency_id,
+        "name": CURRENCY_NAME,
+        "active": True,
+        "limit": 0,
+        "transfer": "Disallow",
+        "interval": CURRENCY_INTERVAL_MINUTES,
+        "payout": CURRENCY_PAYOUT,
+        "offline": 0,
+        "bonus": {},
+    }}
+
+
 def build_presets():
     presets = [switch_scene_preset(), set_goal_preset()]
     return {p["id"]: p for p in presets}
 
 
-def control_command(key, trigger, description, preset_def, args):
-    """Cooldown and roles live here, in the command: a channel-point reward
-    runs the preset on its own, with its own cooldown, and still gets the
-    scene guard. The preset stamps the shared cooldown only on success, so a
-    refused try costs nobody the 2 minutes."""
-    free = condition(key + ":cooldown-free",
-                     "$customVariable[%s, null, free]" % CONTROL_COOLDOWN_VARIABLE,
-                     "is", "free")
-    roles = [{
+def role_conditions(key, comparison="has role"):
+    return [{
         "id": uid("cond:%s:role-%s" % (key, role)),
         "type": "firebot:viewerroles",
         "leftSideValue": "",
-        "comparisonType": "has role",
+        "comparisonType": comparison,
         "rightSideValue": role,
     } for role in CONTROL_ROLES]
-    gate = conditional(key + "-cooldown", [free] + roles,
-                       [run_preset_effect(key, preset_def, args)], mode="any")
+
+
+def control_command(key, trigger, description, preset_def, args, cost):
+    """Cooldown, roles and price live here, in the command: a channel-point
+    reward runs the preset on its own, with its own cooldown and no price, and
+    still gets the scene guard. The preset starts the cooldown and takes the
+    points only after its OBS or bridge call has gone through, so a refused
+    try costs nobody anything. The streamer and mods skip both."""
+    free = condition(key + ":cooldown-free",
+                     "$customVariable[%s, null, free]" % CONTROL_COOLDOWN_VARIABLE,
+                     "is", "free")
+    can_pay = condition(key + ":can-pay",
+                        "$currency[%s, $username]" % CURRENCY_NAME,
+                        "is greater than or equal to", str(cost))
+    run = run_preset_effect(key, preset_def, {**args, "cost": str(cost)})
+    pay_gate = conditional(key + "-pay", [can_pay] + role_conditions(key + ":pay"),
+                           [run], mode="any")
+    gate = conditional(key + "-cooldown", [free] + role_conditions(key), [pay_gate],
+                       mode="any")
     # The shared cooldown is the only one: Firebot's per-command cooldowns
     # would give each command its own and would block mods.
     return custom_command(key, trigger, description, [gate],
@@ -490,15 +564,16 @@ def build_commands():
     goal_preset = set_goal_preset()
     control = [
         control_command(key, "!" + key,
-                        "Switch OBS to the %s scene (guarded, shared 2-minute cooldown)" % name,
-                        switch_preset, {"sceneName": name, "stampCooldown": "true"})
+                        "Switch OBS to the %s scene (%d %s, guarded, shared 2-minute cooldown)"
+                        % (name, COST_SCENE, CURRENCY_NAME),
+                        switch_preset, {"sceneName": name, "stampCooldown": "true"}, COST_SCENE)
         for key, name in CHAT_SCENES.items()
     ]
     control.append(control_command(
         "goal", "!goal",
-        "Set the rowing goal, %d to %d metres (guarded, shared cooldown)"
-        % (GOAL_MIN_M, GOAL_MAX_M),
-        goal_preset, {"metres": "$arg[0]", "stampCooldown": "true"}))
+        "Set the rowing goal, %d to %d metres (%d %s, guarded, shared cooldown)"
+        % (GOAL_MIN_M, GOAL_MAX_M, COST_GOAL, CURRENCY_NAME),
+        goal_preset, {"metres": "$arg[0]", "stampCooldown": "true"}, COST_GOAL))
 
     # The chat-list text is built after the commands below so it only names
     # commands that are active (no pointer to the inactive !discord).
@@ -520,9 +595,16 @@ def build_commands():
     ] + cowork_commands() + control
     active_triggers = ["!commands"] + [c["trigger"] for c in commands if c["active"]]
     active_triggers.append("!uptime")
+    # Chat control costs points and a short viewer gets no reply, so this line
+    # is where a viewer learns the price and how to check their balance.
+    prices = {"!" + key: COST_SCENE for key in CHAT_SCENES}
+    prices["!goal"] = COST_GOAL
+    listing = ", ".join(
+        "%s (%d)" % (t, prices[t]) if t in prices else t for t in sorted(active_triggers))
     commands.insert(0, custom_command(
         "commands", "!commands", "Lists the chat commands",
-        [chat("commands", "Chat commands: " + ", ".join(sorted(active_triggers)))]))
+        [chat("commands", "Chat commands: %s. Prices are in %s, earned by watching: "
+                          "check yours with !stream-points." % (listing, CURRENCY_NAME))]))
 
     return {
         "customCommands": {c["id"]: c for c in commands},
@@ -634,6 +716,7 @@ def build_all():
         "timers.json": build_timers(),
         "counters.json": build_counters(),
         "presets.json": build_presets(),
+        "currency.json": build_currency(),
     }
 
 

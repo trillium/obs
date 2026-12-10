@@ -8,7 +8,7 @@ Streaming tools, scenes, overlays, and utilities for dual-streaming to YouTube a
 obs/
 ├── go-live.py          # Post go-live announcements (Bluesky, Twitter, Discord)
 ├── PRE-STREAM.md       # Pre-stream checklist (grow over time)
-├── firebot/            # Firebot alerts, chat commands, timer and the importer
+├── firebot/            # Firebot alerts, chat commands, timer, chat control of OBS and the importer
 ├── scripts/            # Local CLI tools (imessage toggle, stream-mode, etc.)
 ├── obs-listener/       # OBS WebSocket listener (Next.js app)
 ├── overlays/           # HTML overlays (starting-soon, be-right-back)
@@ -23,9 +23,9 @@ obs/
 
 Keeps the speaker sharp and blurs the rest of a webcam source. The **Person Blur** OBS filter, the Rust `person-blur` crate and its C API now live in their own MIT-licensed repository, [trillium/person-blur](https://github.com/trillium/person-blur). Its README has the build and install steps: `obs-person-blur/scripts/build-bundle.sh` there builds an ad-hoc signed `person-blur.plugin` for OBS 32 on Apple silicon. Their earlier history stays in this repository's git log.
 
-### `firebot` — Alerts, Chat Commands and a Timer
+### `firebot` — Alerts, Chat Commands, a Timer and Chat Control of OBS
 
-Setup files and an importer for Firebot's follow/raid alerts, `!socials`, `!commands`, `!lurk`, `!rowing`, `!voice`, and a rotating chat timer. See [firebot/README.md](firebot/README.md).
+Setup files and an importer for Firebot's follow/raid alerts, `!socials`, `!commands`, `!lurk`, `!rowing`, `!voice`, a rotating chat timer, and `!cam`, `!code`, `!chat` and `!goal`, which let viewers spend Firebot points to switch scenes and set the rowing goal (guarded against private scenes). See [firebot/README.md](firebot/README.md).
 
 ### `obs-zoom` — Zoom to the cursor
 

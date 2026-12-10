@@ -8,6 +8,9 @@
       },
       {
         "name": "stampCooldown"
+      },
+      {
+        "name": "cost"
       }
     ],
     "effects": {
@@ -85,17 +88,17 @@
                     "custom": true
                   },
                   {
-                    "id": "5b801c7a-8afd-562d-9cf7-9d63996ed729",
+                    "id": "1dadc574-6079-5063-8738-fb7139cf5e15",
                     "type": "firebot:conditional-effects",
                     "active": true,
                     "ifs": [
                       {
-                        "id": "a7092f9e-598f-5258-8c57-dba8903dccb0",
+                        "id": "327911f9-eb0d-5717-9379-a81eb70d4470",
                         "conditionData": {
                           "mode": "exclusive",
                           "conditions": [
                             {
-                              "id": "779b07e7-a90f-5efb-bcc8-95c7bdab6979",
+                              "id": "30f3d059-c9a2-505a-b7a3-d0e306621ac1",
                               "type": "firebot:custom",
                               "leftSideValue": "$presetListArg[stampCooldown]",
                               "comparisonType": "is",
@@ -104,16 +107,68 @@
                           ]
                         },
                         "effectData": {
-                          "id": "692a1136-1dc0-5881-9ce6-1e50aa8ba113",
+                          "id": "e29199c2-fa02-5e32-a0a8-cdeec0d6efc9",
                           "list": [
                             {
-                              "id": "895d7d50-dae3-56db-bd64-cbe0b0156dd4",
+                              "id": "c11c33a4-1980-557a-b9d4-4045446275b7",
                               "type": "firebot:customvariable",
                               "active": true,
                               "name": "chatControlCooldown",
                               "variableData": "1",
                               "ttl": 120,
                               "propertyPath": ""
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "1d9ad3a7-4a52-5b75-916c-b34bc3eb312b",
+                    "type": "firebot:conditional-effects",
+                    "active": true,
+                    "ifs": [
+                      {
+                        "id": "b5b6fe17-6c67-5512-aa63-d93b3bd96b75",
+                        "conditionData": {
+                          "mode": "exclusive",
+                          "conditions": [
+                            {
+                              "id": "58c7592c-c041-51c2-bdf7-7362856e7a30",
+                              "type": "firebot:custom",
+                              "leftSideValue": "$presetListArg[cost]",
+                              "comparisonType": "matches regex",
+                              "rightSideValue": "^[1-9]"
+                            },
+                            {
+                              "id": "02ad425f-baba-5e0f-bf53-7165c4253fe2",
+                              "type": "firebot:viewerroles",
+                              "leftSideValue": "",
+                              "comparisonType": "doesn't have role",
+                              "rightSideValue": "broadcaster"
+                            },
+                            {
+                              "id": "578adb10-685f-58fc-826b-8849ef18e7df",
+                              "type": "firebot:viewerroles",
+                              "leftSideValue": "",
+                              "comparisonType": "doesn't have role",
+                              "rightSideValue": "mod"
+                            }
+                          ]
+                        },
+                        "effectData": {
+                          "id": "2bdf1f55-6a78-5ec0-a161-c0d76624a64b",
+                          "list": [
+                            {
+                              "id": "a6ad37bc-a5f0-569b-bb85-18522fc343ef",
+                              "type": "firebot:currency",
+                              "active": true,
+                              "currency": "__CURRENCY_ID__",
+                              "action": "Remove",
+                              "target": "individual",
+                              "userTarget": "$username",
+                              "amount": "$presetListArg[cost]",
+                              "sendChat": false
                             }
                           ]
                         }
@@ -138,6 +193,9 @@
       },
       {
         "name": "stampCooldown"
+      },
+      {
+        "name": "cost"
       }
     ],
     "effects": {
@@ -258,11 +316,28 @@
                               ],
                               "options": {
                                 "timeout": 5000,
-                                "runEffectsOnError": false
+                                "runEffectsOnError": true
                               },
                               "errorEffects": {
                                 "id": "55cc0ad9-2a61-5c58-afdc-760d1e925e46",
-                                "list": []
+                                "list": [
+                                  {
+                                    "id": "69c6cdd1-a8f5-5f32-ab9a-431785c4d161",
+                                    "type": "firebot:chat",
+                                    "active": true,
+                                    "message": "The rowing feed is not reachable right now, so the goal was not changed.",
+                                    "chatter": "Streamer",
+                                    "me": false,
+                                    "sendAsReply": false
+                                  },
+                                  {
+                                    "id": "f82ec6bc-e139-5675-ba7f-86d308cbe29a",
+                                    "type": "firebot:stop-effect-execution",
+                                    "active": true,
+                                    "target": "currentList",
+                                    "bubbleStop": true
+                                  }
+                                ]
                               }
                             },
                             {
@@ -288,13 +363,65 @@
                                     "id": "edf754fc-1ea8-5c25-8ba8-30bd631f480b",
                                     "list": [
                                       {
-                                        "id": "2d16133a-c190-56f7-b548-f9fe62277f27",
+                                        "id": "60062940-b939-5fb7-bdae-b9832cd61d09",
                                         "type": "firebot:customvariable",
                                         "active": true,
                                         "name": "chatControlCooldown",
                                         "variableData": "1",
                                         "ttl": 120,
                                         "propertyPath": ""
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "id": "d4641674-a6da-5b7e-968f-3da83c8f6fe1",
+                              "type": "firebot:conditional-effects",
+                              "active": true,
+                              "ifs": [
+                                {
+                                  "id": "a4dd3266-3cbd-58b8-894b-eb69e68ae816",
+                                  "conditionData": {
+                                    "mode": "exclusive",
+                                    "conditions": [
+                                      {
+                                        "id": "c070e841-50ce-5f9f-a26f-4765ce69186d",
+                                        "type": "firebot:custom",
+                                        "leftSideValue": "$presetListArg[cost]",
+                                        "comparisonType": "matches regex",
+                                        "rightSideValue": "^[1-9]"
+                                      },
+                                      {
+                                        "id": "23f0c155-d6f6-5d89-9f96-36a35086fc06",
+                                        "type": "firebot:viewerroles",
+                                        "leftSideValue": "",
+                                        "comparisonType": "doesn't have role",
+                                        "rightSideValue": "broadcaster"
+                                      },
+                                      {
+                                        "id": "64012057-0ec3-5b0a-a789-1547839dbdc3",
+                                        "type": "firebot:viewerroles",
+                                        "leftSideValue": "",
+                                        "comparisonType": "doesn't have role",
+                                        "rightSideValue": "mod"
+                                      }
+                                    ]
+                                  },
+                                  "effectData": {
+                                    "id": "04153ac7-4cf3-5687-979b-77421bb387c9",
+                                    "list": [
+                                      {
+                                        "id": "e84dd3ef-aacb-569a-b504-846b8a24379b",
+                                        "type": "firebot:currency",
+                                        "active": true,
+                                        "currency": "__CURRENCY_ID__",
+                                        "action": "Remove",
+                                        "target": "individual",
+                                        "userTarget": "$username",
+                                        "amount": "$presetListArg[cost]",
+                                        "sendChat": false
                                       }
                                     ]
                                   }
@@ -318,13 +445,49 @@
                       "id": "b7c8eedc-475e-5fe1-9529-bd36fba60441",
                       "list": [
                         {
-                          "id": "f51f14cc-a810-5b6f-abf8-3a58fc24af3e",
-                          "type": "firebot:chat",
+                          "id": "c3dfbe4c-5d8c-5a4b-a6bf-b5d94e9cdca2",
+                          "type": "firebot:conditional-effects",
                           "active": true,
-                          "message": "Pick a rowing goal from 1000 to 10000 metres, like !goal 5000.",
-                          "chatter": "Streamer",
-                          "me": false,
-                          "sendAsReply": false
+                          "ifs": [
+                            {
+                              "id": "8269a794-3d20-5ecc-be6f-2c2d3f329828",
+                              "conditionData": {
+                                "mode": "exclusive",
+                                "conditions": [
+                                  {
+                                    "id": "c7fd9dac-d2bf-5589-a5db-7fa2e913eb1a",
+                                    "type": "firebot:custom",
+                                    "leftSideValue": "$customVariable[chatControlRefused-$userId, null, free]",
+                                    "comparisonType": "is",
+                                    "rightSideValue": "free"
+                                  }
+                                ]
+                              },
+                              "effectData": {
+                                "id": "3e52c126-fab2-5e90-bb5f-a3c8aece38fd",
+                                "list": [
+                                  {
+                                    "id": "f51f14cc-a810-5b6f-abf8-3a58fc24af3e",
+                                    "type": "firebot:chat",
+                                    "active": true,
+                                    "message": "Pick a rowing goal from 1000 to 10000 metres, like !goal 5000.",
+                                    "chatter": "Streamer",
+                                    "me": false,
+                                    "sendAsReply": false
+                                  },
+                                  {
+                                    "id": "fa7acae8-9f87-5845-a020-9419bf0e9ffe",
+                                    "type": "firebot:customvariable",
+                                    "active": true,
+                                    "name": "chatControlRefused-$userId",
+                                    "variableData": "1",
+                                    "ttl": 30,
+                                    "propertyPath": ""
+                                  }
+                                ]
+                              }
+                            }
+                          ]
                         }
                       ]
                     }

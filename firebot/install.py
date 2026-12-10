@@ -33,6 +33,7 @@ DEFAULT_LOCK = Path.home() / ".local/state/stream-edits.lock"
 SNAPSHOT_DEST = Path.home() / ".local/share/firebot-basics/rowing-snapshot.py"
 HOME_TOKEN = "__HOME__"
 BRIDGE_TOKEN = "__BRIDGE_URL__"
+CURRENCY_TOKEN = "__CURRENCY_ID__"
 DEFAULT_BRIDGE_URL = "http://mini1.hippo-tilapia.ts.net:8765"
 DEFAULT_OBS_CONFIG = (Path.home() / "Library/Application Support/obs-studio"
                       / "plugin_config/obs-websocket/config.json")
@@ -150,6 +151,24 @@ def merge_by_id(existing, incoming):
     return {**existing, **incoming}
 
 
+def merge_currency(existing, incoming):
+    """Add our currency unless the profile already has one by that name; the
+    commands then use the profile's own (see currency_id)."""
+    merged = dict(existing)
+    for cid, currency in incoming.items():
+        if not any(c.get("name") == currency["name"] for c in existing.values()):
+            merged[cid] = currency
+    return merged
+
+
+def currency_id(existing, incoming):
+    (ours,) = incoming.values()
+    for cid, currency in existing.items():
+        if currency.get("name") == ours["name"]:
+            return cid
+    return ours["id"]
+
+
 def merge_counters(existing, incoming):
     merged = dict(existing)
     names = {c.get("name"): cid for cid, c in existing.items()}
@@ -176,7 +195,14 @@ def build_plan(profile, no_chat, tokens, obs_settings=None):
         ("counters.json", profile / "counters/counters.json", {}, merge_counters),
         ("settings.json", profile / "settings.json", {}, merge_settings),
         ("presets.json", profile / "effects/preset-effect-lists.json", {}, merge_by_id),
+        ("currency.json", profile / "currency/currency.json", {}, merge_currency),
     ]
+    # The commands and presets name the currency by id, so settle which one
+    # (ours, or one the profile already has under that name) before the rest.
+    currency_target = profile / "currency/currency.json"
+    incoming_currency = json.loads((SETUP / "currency.json").read_text())
+    tokens = {**tokens, CURRENCY_TOKEN: currency_id(load(currency_target, {}),
+                                                    incoming_currency)}
     for name, target, default, merge in specs:
         incoming = json.loads((SETUP / name).read_text())
         if no_chat:

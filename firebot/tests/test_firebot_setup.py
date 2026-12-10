@@ -146,11 +146,13 @@ class SetupFiles(unittest.TestCase):
                  "firebot:runcommand", "firebot:update-counter",
                  "firebot:conditional-effects", "firebot:log-message",
                  "firebot:run-effect-list", "firebot:customvariable",
-                 "firebot:http-request", "ebiggz:obs-change-scene"}
+                 "firebot:http-request", "ebiggz:obs-change-scene",
+                 "firebot:stop-effect-execution", "firebot:currency"}
         used = set()
         for name in ("commands.json", "events.json", "timers.json", "presets.json"):
             used |= {n["type"] for n in walk(read(name))
-                     if isinstance(n, dict) and str(n.get("type", "")).startswith("firebot:")
+                     if isinstance(n, dict)
+                     and str(n.get("type", "")).startswith(("firebot:", "ebiggz:"))
                      and "id" in n and "list" not in n and "conditions" not in n}
         # firebot:custom and firebot:viewerroles are condition types and
         # firebot:permissions a restriction type; none is an effect.
@@ -340,33 +342,105 @@ class ChatControl(unittest.TestCase):
         self.assertEqual(put["url"], "__BRIDGE_URL__/api/options")
         self.assertEqual(json.loads(put["body"].replace("$presetListArg[metres]", "5000")),
                          {"targets": {"distance_m": 5000}})
-        self.assertEqual(self.command("!goal")["effects"]["list"][0]["ifs"][0]
-                         ["effectData"]["list"][0]["presetListArgs"]["metres"], "$arg[0]")
+        (run,) = [n for n in walk(self.command("!goal")) if isinstance(n, dict)
+                  and n.get("type") == "firebot:run-effect-list"]
+        self.assertEqual(run["presetListArgs"]["metres"], "$arg[0]")
+
+    def gates(self, trigger):
+        """The command's nested any-of gates, outermost first."""
+        gates, node = [], self.command(trigger)["effects"]["list"][0]
+        while node["type"] == "firebot:conditional-effects":
+            branch = node["ifs"][0]
+            self.assertEqual(branch["conditionData"]["mode"], "inclusive")  # any one passes
+            gates.append(branch["conditionData"]["conditions"])
+            node = branch["effectData"]["list"][0]
+        return gates, node
 
     def test_one_shared_two_minute_cooldown_that_mods_and_streamer_skip(self):
-        stamps = []
         for trigger in ("!cam", "!code", "!chat", "!goal"):
             cmd = self.command(trigger)
             self.assertEqual(cmd["cooldown"], {"global": 0, "user": 0})  # no per-command ones
-            (gate,) = cmd["effects"]["list"]
-            branch = gate["ifs"][0]
-            self.assertEqual(branch["conditionData"]["mode"], "inclusive")  # any one passes
-            conds = branch["conditionData"]["conditions"]
-            roles = {c["rightSideValue"] for c in conds if c["type"] == "firebot:viewerroles"}
+            (cooldown_gate, _), _ = self.gates(trigger)
+            roles = {c["rightSideValue"] for c in cooldown_gate
+                     if c["type"] == "firebot:viewerroles"}
             self.assertEqual(roles, {"broadcaster", "mod"})
-            free = [c for c in conds if c["type"] == "firebot:custom"]
-            self.assertEqual(len(free), 1)
-            self.assertTrue(free[0]["leftSideValue"].startswith("$customVariable[chatControlCooldown"))
+            (free,) = [c for c in cooldown_gate if c["type"] == "firebot:custom"]
+            self.assertTrue(free["leftSideValue"].startswith("$customVariable[chatControlCooldown"))
+        stamps = [n for preset in read("presets.json").values() for n in walk(preset)
+                  if isinstance(n, dict) and n.get("type") == "firebot:customvariable"
+                  and n["name"] == "chatControlCooldown"]
+        self.assertEqual({s["ttl"] for s in stamps}, {120})
+
+    def test_viewers_pay_in_stream_points_and_streamer_and_mods_do_not(self):
+        # The captain's OBS-22 answer: Firebot points viewers earn by watching.
+        (currency,) = read("currency.json").values()
+        self.assertEqual((currency["name"], currency["active"]), ("Stream Points", True))
+        self.assertGreater(currency["payout"], 0)
+        prices = {"!cam": 50, "!code": 50, "!chat": 50, "!goal": 100}
+        for trigger, price in prices.items():
+            gates, run = self.gates(trigger)
+            funds = [c for c in gates[1] if c["type"] == "firebot:custom"]
+            self.assertEqual([(c["leftSideValue"], c["comparisonType"], c["rightSideValue"])
+                              for c in funds],
+                             [("$currency[Stream Points, $username]",
+                               "is greater than or equal to", str(price))])
+            self.assertEqual({c["rightSideValue"] for c in gates[1]
+                              if c["type"] == "firebot:viewerroles"}, {"broadcaster", "mod"})
+            self.assertEqual(run["presetListArgs"]["cost"], str(price))
+
+    def test_points_are_taken_only_after_the_call_went_through_and_never_from_mods(self):
         for preset in read("presets.json").values():
-            stamps += [n for n in walk(preset) if isinstance(n, dict)
-                       and n.get("type") == "firebot:customvariable"]
-        self.assertEqual({(s["name"], s["ttl"]) for s in stamps}, {("chatControlCooldown", 120)})
+            charges = [n for n in walk(preset) if isinstance(n, dict)
+                       and n.get("type") == "firebot:currency"]
+            (charge,) = charges
+            self.assertEqual((charge["action"], charge["target"], charge["amount"]),
+                             ("Remove", "individual", "$presetListArg[cost]"))
+            self.assertEqual(charge["currency"], "__CURRENCY_ID__")
+            holder = next(n for n in walk(preset) if isinstance(n, dict)
+                          and n.get("type") == "firebot:conditional-effects"
+                          and charge in n["ifs"][0]["effectData"]["list"])
+            conds = holder["ifs"][0]["conditionData"]["conditions"]
+            self.assertEqual({c["rightSideValue"] for c in conds
+                              if c["comparisonType"] == "doesn't have role"},
+                             {"broadcaster", "mod"})
+            self.assertEqual(holder["ifs"][0]["conditionData"]["mode"], "exclusive")
+
+    def test_a_failed_bridge_call_changes_nothing_and_says_so(self):
+        goal = self.preset("Chat control: set rowing goal")
+        (put,) = [n for n in walk(goal) if isinstance(n, dict)
+                  and n.get("type") == "firebot:http-request"]
+        self.assertIs(put["options"]["runEffectsOnError"], True)
+        on_error = put["errorEffects"]["list"]
+        self.assertEqual([e["type"] for e in on_error],
+                         ["firebot:chat", "firebot:stop-effect-execution"])
+        self.assertIs(on_error[1]["bubbleStop"], True)
+        # Everything that follows a good call sits after the request in its list.
+        holder = next(n for n in walk(goal) if isinstance(n, dict)
+                      and "list" in n and put in n["list"])
+        after = [e["type"] for e in holder["list"][holder["list"].index(put) + 1:]]
+        self.assertEqual(after, ["firebot:conditional-effects", "firebot:conditional-effects",
+                                 "firebot:chat"])
+
+    def test_the_refusal_line_is_throttled_per_viewer(self):
+        goal = self.preset("Chat control: set rowing goal")
+        refusal = next(n for n in walk(goal) if isinstance(n, dict) and n.get("type") == "firebot:chat"
+                       and "Pick a rowing goal" in n["message"])
+        gate = next(n for n in walk(goal) if isinstance(n, dict)
+                    and n.get("type") == "firebot:conditional-effects"
+                    and refusal in n["ifs"][0]["effectData"]["list"])
+        (cond,) = gate["ifs"][0]["conditionData"]["conditions"]
+        self.assertIn("$userId", cond["leftSideValue"])
+        (stamp,) = [e for e in gate["ifs"][0]["effectData"]["list"]
+                    if e["type"] == "firebot:customvariable"]
+        self.assertEqual((stamp["name"], stamp["ttl"]), ("chatControlRefused-$userId", 30))
 
     def test_commands_are_listed_in_chat(self):
         listing = next(c for c in read("commands.json")["customCommands"].values()
                        if c["trigger"] == "!commands")["effects"]["list"][0]["message"]
-        for trigger in ("!cam", "!code", "!chat", "!goal"):
-            self.assertIn(trigger, listing)
+        # A viewer short of points gets no reply, so this line is where they
+        # learn the price and where to see their balance.
+        for text in ("!cam (50)", "!code (50)", "!chat (50)", "!goal (100)", "!stream-points"):
+            self.assertIn(text, listing)
 
 
 class Installer(unittest.TestCase):
@@ -535,6 +609,24 @@ class Installer(unittest.TestCase):
         self.obs_config.unlink()
         self.assertEqual(self.run_install("--no-obs").returncode, 0)
         self.assertFalse((self.profile / "integrations.json").exists())
+
+    def test_currency_is_added_and_commands_charge_it(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        (currency,) = json.loads((self.profile / "currency/currency.json").read_text()).values()
+        presets = (self.profile / "effects/preset-effect-lists.json").read_text()
+        self.assertIn('"currency": "%s"' % currency["id"], presets)
+        self.assertNotIn("__CURRENCY_ID__", presets)
+
+    def test_an_existing_currency_of_that_name_is_reused_not_duplicated(self):
+        (self.profile / "currency").mkdir()
+        (self.profile / "currency/currency.json").write_text(json.dumps({
+            "theirs": {"id": "theirs", "name": "Stream Points", "payout": 3}}))
+        self.assertEqual(self.run_install().returncode, 0)
+        currencies = json.loads((self.profile / "currency/currency.json").read_text())
+        self.assertEqual(list(currencies), ["theirs"])
+        self.assertEqual(currencies["theirs"]["payout"], 3)
+        self.assertIn('"currency": "theirs"',
+                      (self.profile / "effects/preset-effect-lists.json").read_text())
 
     def test_goal_preset_targets_the_bridge_given(self):
         self.assertEqual(self.run_install("--bridge-url", "http://127.0.0.1:9/").returncode, 0)
