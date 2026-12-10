@@ -190,8 +190,7 @@ fn advance(h: &PbHandle, rgba: Option<(&[u8], usize, usize)>) -> Result<()> {
     Ok(())
 }
 
-fn guarded(handle: &PbHandle, err: *mut c_char, err_len: usize, f: impl FnOnce() -> Result<()>) -> i32 {
-    let _ = handle;
+fn guarded(err: *mut c_char, err_len: usize, f: impl FnOnce() -> Result<()>) -> i32 {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
         Ok(Ok(())) => 0,
         Ok(Err(e)) => {
@@ -211,14 +210,14 @@ pub unsafe extern "C" fn pb_push_frame(handle: *mut PbHandle, rgba: *const u8, w
     let (w, h) = (width as usize, height as usize);
     let frame = std::slice::from_raw_parts(rgba, w * h * 4);
     let handle = &*handle;
-    guarded(handle, err, err_len, || advance(handle, Some((frame, w, h))))
+    guarded(err, err_len, || advance(handle, Some((frame, w, h))))
 }
 
 /// Safety: `handle` came from pb_create.
 #[no_mangle]
 pub unsafe extern "C" fn pb_skip_frame(handle: *mut PbHandle, err: *mut c_char, err_len: usize) -> i32 {
     let handle = &*handle;
-    guarded(handle, err, err_len, || advance(handle, None))
+    guarded(err, err_len, || advance(handle, None))
 }
 
 /// Safety: `handle` came from pb_create; `err` has `err_len` bytes or is null.
@@ -226,7 +225,7 @@ pub unsafe extern "C" fn pb_skip_frame(handle: *mut PbHandle, err: *mut c_char, 
 pub unsafe extern "C" fn pb_set_config(handle: *mut PbHandle, config: *const PbConfig, err: *mut c_char, err_len: usize) -> i32 {
     let handle = &*handle;
     let config = *config;
-    guarded(handle, err, err_len, || {
+    guarded(err, err_len, || {
         to_config(&config)?;
         *handle.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(config);
         // A new mask size needs the model on the next frame whichever tick it falls on.

@@ -7,7 +7,6 @@
 
 #include <math.h>
 #include <pthread.h>
-#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -46,8 +45,7 @@ static const float RENORM_EPSILON = 1.0f / 255.0f;
 struct filter {
 	obs_source_t *context;
 
-	/* Settings read by the render thread; written by update under settings_lock. */
-	pthread_mutex_t settings_lock;
+	/* Settings: libobs runs update and render on the graphics thread, so no lock is needed. */
 	int timing, debug, scale, kernel, radius, passes, edge_softening, long_side;
 	float person_step;
 
@@ -215,7 +213,6 @@ static void filter_update(void *data, obs_data_t *s)
 	struct filter *f = data;
 	pb_config cfg = read_pb_config(s);
 
-	pthread_mutex_lock(&f->settings_lock);
 	f->timing = (int)obs_data_get_int(s, S_TIMING);
 	f->debug = (int)obs_data_get_int(s, S_DEBUG);
 	f->scale = (int)obs_data_get_int(s, S_SCALE);
@@ -225,7 +222,6 @@ static void filter_update(void *data, obs_data_t *s)
 	f->person_step = (float)obs_data_get_double(s, S_STEP);
 	f->edge_softening = cfg.edge_softening;
 	f->long_side = (int)cfg.long_side;
-	pthread_mutex_unlock(&f->settings_lock);
 
 	/* Update runs on the graphics thread: the levers go to the live handle, which applies them
 	 * on its next frame without reloading the model or waiting for a running frame. */
@@ -238,7 +234,6 @@ static void *filter_create(obs_data_t *settings, obs_source_t *source)
 {
 	struct filter *f = bzalloc(sizeof(*f));
 	f->context = source;
-	pthread_mutex_init(&f->settings_lock, NULL);
 	pthread_mutex_init(&f->worker_lock, NULL);
 	pthread_cond_init(&f->worker_cond, NULL);
 	f->mask_buf = bmalloc((size_t)MASK_MAX_LONG_SIDE * MASK_MAX_LONG_SIDE * 2 * sizeof(float));
@@ -300,7 +295,6 @@ static void filter_destroy(void *data)
 	bfree(f->mask_buf);
 	bfree(f->small_buf);
 	bfree(f->job_buf);
-	pthread_mutex_destroy(&f->settings_lock);
 	pthread_mutex_destroy(&f->worker_lock);
 	pthread_cond_destroy(&f->worker_cond);
 	bfree(f);
@@ -511,11 +505,9 @@ static void filter_render(void *data, gs_effect_t *unused)
 		return;
 	}
 
-	pthread_mutex_lock(&f->settings_lock);
 	int timing = f->timing, debug = f->debug, scale = f->scale, kernel = f->kernel, radius = f->radius;
 	int passes = f->passes, softening = f->edge_softening, long_side = f->long_side;
 	float person_step = f->person_step;
-	pthread_mutex_unlock(&f->settings_lock);
 
 	if (!f->pb) {
 		obs_source_skip_video_filter(f->context);
@@ -601,18 +593,6 @@ static void filter_render(void *data, gs_effect_t *unused)
 		obs_source_skip_video_filter(f->context);
 }
 
-static uint32_t filter_get_width(void *data)
-{
-	struct filter *f = data;
-	return obs_source_get_base_width(obs_filter_get_target(f->context));
-}
-
-static uint32_t filter_get_height(void *data)
-{
-	struct filter *f = data;
-	return obs_source_get_base_height(obs_filter_get_target(f->context));
-}
-
 static struct obs_source_info person_blur_filter = {
 	.id = "person_blur_filter",
 	.type = OBS_SOURCE_TYPE_FILTER,
@@ -625,8 +605,6 @@ static struct obs_source_info person_blur_filter = {
 	.get_properties = get_properties,
 	.video_tick = filter_tick,
 	.video_render = filter_render,
-	.get_width = filter_get_width,
-	.get_height = filter_get_height,
 };
 
 bool obs_module_load(void)
