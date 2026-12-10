@@ -24,7 +24,7 @@
             "id": "03a52834-a687-569b-801a-7c70608bbe60",
             "type": "firebot:chat",
             "active": true,
-            "message": "Chat commands: !commands, !lurk, !rowing, !socials, !uptime, !voice",
+            "message": "Chat commands: !clear, !commands, !done, !drop, !lurk, !mytask, !rowing, !socials, !task, !timer, !uptime, !voice",
             "chatter": "Streamer",
             "me": false,
             "sendAsReply": false
@@ -243,6 +243,461 @@
       },
       "restrictionData": {
         "restrictions": [],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    },
+    "9e691691-866a-5d3f-8b1c-111762bd7eb5": {
+      "id": "9e691691-866a-5d3f-8b1c-111762bd7eb5",
+      "name": "timer",
+      "type": "custom",
+      "active": true,
+      "trigger": "!timer",
+      "description": "Co-working timer: !timer start, pause or stop (mods)",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 2,
+        "user": 0
+      },
+      "effects": {
+        "id": "c5c42741-56db-5965-b1d4-5446cf886cbc",
+        "list": [
+          {
+            "id": "f578c452-8a74-5217-8566-77528ec18a4b",
+            "type": "firebot:conditional-effects",
+            "active": true,
+            "ifs": [
+              {
+                "id": "3133edaf-c241-510b-b412-f5dcea8c1de4",
+                "conditionData": {
+                  "mode": "all",
+                  "conditions": [
+                    {
+                      "id": "dfab1df0-4b7c-5ad1-b063-98c5d73eee95",
+                      "type": "firebot:custom",
+                      "leftSideValue": "$arg[0]",
+                      "comparisonType": "is",
+                      "rightSideValue": "start"
+                    }
+                  ]
+                },
+                "effectData": {
+                  "id": "5d27f498-98db-5950-8679-43399b68402d",
+                  "list": [
+                    {
+                      "id": "a1c13016-0622-5765-bb54-c380ccfcd47f",
+                      "type": "firebot:http-request",
+                      "active": true,
+                      "url": "http://localhost:7400/api/cowork?action=start&format=text",
+                      "method": "POST",
+                      "body": "",
+                      "headers": [],
+                      "options": {
+                        "timeout": 5000
+                      }
+                    },
+                    {
+                      "id": "5bbe0fb1-f3d2-5b09-8072-21cb35bd5c84",
+                      "type": "firebot:chat",
+                      "active": true,
+                      "message": "$effectOutput[httpResponse]",
+                      "chatter": "Streamer",
+                      "me": false,
+                      "sendAsReply": false
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "a52adbaf-f80d-595e-9a54-0fbd710d326e",
+                "conditionData": {
+                  "mode": "all",
+                  "conditions": [
+                    {
+                      "id": "2ce76f9b-9ae5-5d3e-bfc2-db1b57f7961f",
+                      "type": "firebot:custom",
+                      "leftSideValue": "$arg[0]",
+                      "comparisonType": "is",
+                      "rightSideValue": "pause"
+                    }
+                  ]
+                },
+                "effectData": {
+                  "id": "f81b2f4e-9d41-5aad-8358-e1b46edecc19",
+                  "list": [
+                    {
+                      "id": "52df120e-59a6-5146-9002-4a0c08769226",
+                      "type": "firebot:http-request",
+                      "active": true,
+                      "url": "http://localhost:7400/api/cowork?action=pause&format=text",
+                      "method": "POST",
+                      "body": "",
+                      "headers": [],
+                      "options": {
+                        "timeout": 5000
+                      }
+                    },
+                    {
+                      "id": "0ba4e8b7-ba39-54e8-9d42-0a5b8d219f89",
+                      "type": "firebot:chat",
+                      "active": true,
+                      "message": "$effectOutput[httpResponse]",
+                      "chatter": "Streamer",
+                      "me": false,
+                      "sendAsReply": false
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "9327f5bb-bf59-5f46-ac67-935c1cd56fc7",
+                "conditionData": {
+                  "mode": "all",
+                  "conditions": [
+                    {
+                      "id": "d0a31537-f137-5b66-b737-0497d5181506",
+                      "type": "firebot:custom",
+                      "leftSideValue": "$arg[0]",
+                      "comparisonType": "is",
+                      "rightSideValue": "stop"
+                    }
+                  ]
+                },
+                "effectData": {
+                  "id": "5d8e398a-b5b7-5542-985b-0d59a71083f1",
+                  "list": [
+                    {
+                      "id": "73548a28-fcf8-59c2-853b-2f39fc9c0dc7",
+                      "type": "firebot:http-request",
+                      "active": true,
+                      "url": "http://localhost:7400/api/cowork?action=stop&format=text",
+                      "method": "POST",
+                      "body": "",
+                      "headers": [],
+                      "options": {
+                        "timeout": 5000
+                      }
+                    },
+                    {
+                      "id": "4dc8fd66-bbc1-5f14-97de-543055ae27ec",
+                      "type": "firebot:chat",
+                      "active": true,
+                      "message": "$effectOutput[httpResponse]",
+                      "chatter": "Streamer",
+                      "me": false,
+                      "sendAsReply": false
+                    }
+                  ]
+                }
+              }
+            ],
+            "otherwiseEffectData": {
+              "id": "19956a92-9898-53cf-a0f5-f71dfa0bf40d",
+              "list": [
+                {
+                  "id": "b18810bd-fb04-50d8-8bbd-b9c89748d9f4",
+                  "type": "firebot:chat",
+                  "active": true,
+                  "message": "Use !timer start, !timer pause or !timer stop.",
+                  "chatter": "Streamer",
+                  "me": false,
+                  "sendAsReply": false
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [
+          {
+            "id": "e60cb432-b4f1-51cd-b084-7ff52c42b428",
+            "type": "firebot:permissions",
+            "mode": "roles",
+            "roleIds": [
+              "broadcaster",
+              "mod"
+            ]
+          }
+        ],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    },
+    "de9b6f1d-25e8-5144-8061-4ce84148484b": {
+      "id": "de9b6f1d-25e8-5144-8061-4ce84148484b",
+      "name": "task",
+      "type": "custom",
+      "active": true,
+      "trigger": "!task",
+      "description": "Adds or replaces your co-working task",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 0,
+        "user": 5
+      },
+      "effects": {
+        "id": "ca18a97d-19d4-5712-8459-b62e8ec13a1b",
+        "list": [
+          {
+            "id": "53bd5d49-52e2-5e64-b31f-0a9594d04378",
+            "type": "firebot:http-request",
+            "active": true,
+            "url": "http://localhost:7400/api/cowork?action=task&user=$encodeForUrl[$username]&name=$encodeForUrl[$userDisplayName]&text=$encodeForUrl[$arg[all]]&format=text",
+            "method": "POST",
+            "body": "",
+            "headers": [],
+            "options": {
+              "timeout": 5000
+            }
+          },
+          {
+            "id": "ad8b69a8-8dad-59a6-9432-2de46fd2a064",
+            "type": "firebot:chat",
+            "active": true,
+            "message": "$effectOutput[httpResponse]",
+            "chatter": "Streamer",
+            "me": false,
+            "sendAsReply": false
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    },
+    "6137f69d-910d-5169-a90e-0818d9fbfe1a": {
+      "id": "6137f69d-910d-5169-a90e-0818d9fbfe1a",
+      "name": "done",
+      "type": "custom",
+      "active": true,
+      "trigger": "!done",
+      "description": "Finishes your co-working task",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 0,
+        "user": 5
+      },
+      "effects": {
+        "id": "00f4b630-d26f-5fdd-be80-29bacf0da615",
+        "list": [
+          {
+            "id": "45cd30c0-2215-5abf-b70e-ac2832b53aff",
+            "type": "firebot:http-request",
+            "active": true,
+            "url": "http://localhost:7400/api/cowork?action=done&user=$encodeForUrl[$username]&name=$encodeForUrl[$userDisplayName]&format=text",
+            "method": "POST",
+            "body": "",
+            "headers": [],
+            "options": {
+              "timeout": 5000
+            }
+          },
+          {
+            "id": "d156c80c-489d-5d91-9d68-951122bf5b14",
+            "type": "firebot:chat",
+            "active": true,
+            "message": "$effectOutput[httpResponse]",
+            "chatter": "Streamer",
+            "me": false,
+            "sendAsReply": false
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    },
+    "0c2cce69-5ee0-5b0c-ad2a-5e5c4facd7a8": {
+      "id": "0c2cce69-5ee0-5b0c-ad2a-5e5c4facd7a8",
+      "name": "drop",
+      "type": "custom",
+      "active": true,
+      "trigger": "!drop",
+      "description": "Drops your co-working task",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 0,
+        "user": 5
+      },
+      "effects": {
+        "id": "b1ad28ef-6ff5-5c7a-b761-15a08e64d3ec",
+        "list": [
+          {
+            "id": "ddfa25eb-79b9-52f7-b6c6-7280d96887c7",
+            "type": "firebot:http-request",
+            "active": true,
+            "url": "http://localhost:7400/api/cowork?action=drop&user=$encodeForUrl[$username]&name=$encodeForUrl[$userDisplayName]&format=text",
+            "method": "POST",
+            "body": "",
+            "headers": [],
+            "options": {
+              "timeout": 5000
+            }
+          },
+          {
+            "id": "975fee31-29e4-543e-925b-50275ba0819e",
+            "type": "firebot:chat",
+            "active": true,
+            "message": "$effectOutput[httpResponse]",
+            "chatter": "Streamer",
+            "me": false,
+            "sendAsReply": false
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    },
+    "ac3635fc-9b62-5338-889c-2a077d4aecd0": {
+      "id": "ac3635fc-9b62-5338-889c-2a077d4aecd0",
+      "name": "mytask",
+      "type": "custom",
+      "active": true,
+      "trigger": "!mytask",
+      "description": "Shows your co-working task",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 0,
+        "user": 10
+      },
+      "effects": {
+        "id": "195a58dc-3583-59dd-89d4-42dd1f338e92",
+        "list": [
+          {
+            "id": "975135c0-ff2a-59aa-a1d3-f3d58dbdd277",
+            "type": "firebot:http-request",
+            "active": true,
+            "url": "http://localhost:7400/api/cowork?action=mytask&user=$encodeForUrl[$username]&name=$encodeForUrl[$userDisplayName]&format=text",
+            "method": "POST",
+            "body": "",
+            "headers": [],
+            "options": {
+              "timeout": 5000
+            }
+          },
+          {
+            "id": "cce524ab-f82b-5a85-96fa-c05fa412700b",
+            "type": "firebot:chat",
+            "active": true,
+            "message": "$effectOutput[httpResponse]",
+            "chatter": "Streamer",
+            "me": false,
+            "sendAsReply": false
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    },
+    "5e1c7c0d-2a14-5b92-ac17-cade1f44238f": {
+      "id": "5e1c7c0d-2a14-5b92-ac17-cade1f44238f",
+      "name": "clear",
+      "type": "custom",
+      "active": true,
+      "trigger": "!clear",
+      "description": "Empties the co-working task list (mods)",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 2,
+        "user": 0
+      },
+      "effects": {
+        "id": "818fe5c6-f4bc-56df-8247-16bf6c8734ee",
+        "list": [
+          {
+            "id": "5eed268d-dc65-50bc-93a7-8a9139973768",
+            "type": "firebot:http-request",
+            "active": true,
+            "url": "http://localhost:7400/api/cowork?action=clear&format=text",
+            "method": "POST",
+            "body": "",
+            "headers": [],
+            "options": {
+              "timeout": 5000
+            }
+          },
+          {
+            "id": "c6042988-49a6-56be-a8bd-81143fc5d610",
+            "type": "firebot:chat",
+            "active": true,
+            "message": "$effectOutput[httpResponse]",
+            "chatter": "Streamer",
+            "me": false,
+            "sendAsReply": false
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [
+          {
+            "id": "e60cb432-b4f1-51cd-b084-7ff52c42b428",
+            "type": "firebot:permissions",
+            "mode": "roles",
+            "roleIds": [
+              "broadcaster",
+              "mod"
+            ]
+          }
+        ],
         "mode": "all"
       },
       "aliases": [],

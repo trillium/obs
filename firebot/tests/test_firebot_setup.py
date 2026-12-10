@@ -29,6 +29,11 @@ def read(name):
     return json.loads((SETUP / name).read_text())
 
 
+def alert_events():
+    """The overlay alerts: every event except the co-working reset."""
+    return [e for e in read("events.json")["mainEvents"] if e["eventId"] != "stream-online"]
+
+
 def walk(node):
     yield node
     if isinstance(node, dict):
@@ -50,7 +55,8 @@ class SetupFiles(unittest.TestCase):
         triggers = {c["trigger"] for c in commands["customCommands"].values()}
         # !uptime is Firebot's own system command and stays untouched.
         self.assertEqual(triggers, {"!commands", "!socials", "!discord", "!lurk",
-                                    "!rowing", "!voice"})
+                                    "!rowing", "!voice", "!timer", "!task", "!done",
+                                    "!drop", "!mytask", "!clear"})
         self.assertNotIn("firebot:uptime", commands["systemCommandOverrides"])
 
     def test_system_commands_would_clash_so_it_is_switched_off(self):
@@ -65,6 +71,8 @@ class SetupFiles(unittest.TestCase):
         found = set()
         for name in ("commands.json", "events.json", "timers.json"):
             found |= set(re.findall(r"https?://[^\s\"'<>|]+", (SETUP / name).read_text()))
+        # The control center's API is on this machine, not a link for chat.
+        found = {u for u in found if not u.startswith("http://localhost:7400/api/cowork")}
         self.assertEqual(found, allowed)
 
     def test_discord_is_inactive_and_has_no_link(self):
@@ -93,13 +101,13 @@ class SetupFiles(unittest.TestCase):
         self.assertEqual(sorted(ran), ["!commands", "!socials"])
 
     def test_alerts_follow_and_raid_live_others_idle(self):
-        active = {e["eventId"]: e["active"] for e in read("events.json")["mainEvents"]}
+        active = {e["eventId"]: e["active"] for e in alert_events()}
         self.assertEqual(active, {
             "follow": True, "raid": True, "sub": False,
             "community-subs-gifted": False, "subs-gifted": False, "cheer": False})
 
     def test_alerts_target_the_stream_1080p_overlay(self):
-        for event in read("events.json")["mainEvents"]:
+        for event in alert_events():
             (effect,) = event["effects"]["list"]
             self.assertEqual(effect["type"], "firebot:html")
             self.assertEqual(effect["overlayInstance"], "Stream 1080p")
@@ -109,7 +117,7 @@ class SetupFiles(unittest.TestCase):
         # only when the list names a queue that exists (effect-runner.js).
         (queue,) = read("effectqueues.json").values()
         self.assertEqual(queue["mode"], "custom")  # lists set their own hold time
-        events = read("events.json")["mainEvents"]
+        events = alert_events()
         self.assertEqual(len(events), 6)
         for event in events:
             (effect,) = event["effects"]["list"]
@@ -131,13 +139,68 @@ class SetupFiles(unittest.TestCase):
         # log; an unknown id is skipped at run time ("Effect definition not found").
         known = {"firebot:chat", "firebot:html", "firebot:run-program",
                  "firebot:runcommand", "firebot:update-counter",
-                 "firebot:conditional-effects", "firebot:log-message"}
+                 "firebot:conditional-effects", "firebot:log-message",
+                 "firebot:http-request"}
         used = set()
         for name in ("commands.json", "events.json", "timers.json"):
             used |= {n["type"] for n in walk(read(name))
                      if isinstance(n, dict) and str(n.get("type", "")).startswith("firebot:")
                      and "id" in n and "list" not in n and "conditions" not in n}
-        self.assertLessEqual(used - {"firebot:custom"}, known)
+        # firebot:custom is a condition type and firebot:permissions a restriction
+        # type; neither is an effect.
+        self.assertLessEqual(used - {"firebot:custom", "firebot:permissions"}, known)
+
+    def cowork_calls(self):
+        """Every (command key, method, url) the co-working commands send to the control center."""
+        commands = read("commands.json")["customCommands"].values()
+        calls = {}
+        for command in commands:
+            urls = [n["url"] for n in walk(command)
+                    if isinstance(n, dict) and n.get("type") == "firebot:http-request"]
+            if urls:
+                calls[command["name"]] = (command, urls)
+        return calls
+
+    def test_cowork_commands_call_the_control_center_api(self):
+        # Intent: Firebot HTTP Request effects drive /api/cowork for !timer,
+        # !task, !done, !drop, !mytask and !clear.
+        calls = self.cowork_calls()
+        self.assertEqual(set(calls), {"timer", "task", "done", "drop", "mytask", "clear"})
+        want = {"task": ["action=task"], "done": ["action=done"], "drop": ["action=drop"],
+                "mytask": ["action=mytask"], "clear": ["action=clear"],
+                "timer": ["action=start", "action=pause", "action=stop"]}
+        for key, (command, urls) in calls.items():
+            self.assertEqual(command["trigger"], "!" + key)
+            self.assertEqual(len(urls), len(want[key]))
+            for url, action in zip(urls, want[key]):
+                self.assertTrue(url.startswith("http://localhost:7400/api/cowork?"), url)
+                self.assertIn(action, url)
+                self.assertIn("format=text", url)
+
+    def test_cowork_viewer_text_is_url_encoded_not_pasted_into_json(self):
+        (command, urls), = [v for k, v in self.cowork_calls().items() if k == "task"]
+        self.assertIn("text=$encodeForUrl[$arg[all]]", urls[0])
+        self.assertIn("user=$encodeForUrl[$username]", urls[0])
+        for n in walk(command):
+            if isinstance(n, dict) and n.get("type") == "firebot:http-request":
+                self.assertEqual(n["body"], "")
+
+    def test_only_mods_and_the_streamer_can_run_timer_and_clear(self):
+        commands = {c["name"]: c for c in read("commands.json")["customCommands"].values()}
+        for key in ("timer", "clear"):
+            (restriction,) = commands[key]["restrictionData"]["restrictions"]
+            self.assertEqual(restriction["type"], "firebot:permissions")
+            self.assertEqual(sorted(restriction["roleIds"]), ["broadcaster", "mod"])
+        for key in ("task", "done", "drop", "mytask"):
+            self.assertEqual(commands[key]["restrictionData"]["restrictions"], [])
+
+    def test_task_list_is_cleared_when_the_stream_goes_online(self):
+        (event,) = [e for e in read("events.json")["mainEvents"]
+                    if e["eventId"] == "stream-online"]
+        self.assertTrue(event["active"])
+        urls = [n["url"] for n in walk(event) if isinstance(n, dict) and "url" in n]
+        self.assertEqual(len(urls), 1)
+        self.assertIn("action=reset", urls[0])
 
     def test_overlay_instances_switched_on_for_stream_1080p(self):
         # Without this Firebot sends the HTML effect untagged and the overlay
@@ -225,7 +288,7 @@ class Installer(unittest.TestCase):
         self.assertTrue((backups[0] / "auth-twitch.json").exists())
         cmds = json.loads((self.profile / "chat/commands.json").read_text())["customCommands"]
         self.assertIn("mine", cmds)  # the streamer's own command survives
-        self.assertEqual(len(cmds), 7)
+        self.assertEqual(len(cmds), 13)
         self.assertFalse(self.lock.exists())
         self.assertTrue(self.dest.exists())
 
@@ -233,7 +296,8 @@ class Installer(unittest.TestCase):
         self.assertEqual(self.run_install().returncode, 0)
         (queue,) = json.loads((self.profile / "effects/effectqueues.json").read_text()).values()
         events = json.loads((self.profile / "events/events.json").read_text())["mainEvents"]
-        self.assertEqual({e["effects"]["queue"] for e in events}, {queue["id"]})
+        alerts = [e for e in events if e["eventId"] != "stream-online"]
+        self.assertEqual({e["effects"]["queue"] for e in alerts}, {queue["id"]})
 
     def test_second_import_changes_nothing_and_keeps_counter_value(self):
         self.run_install()
@@ -253,7 +317,7 @@ class Installer(unittest.TestCase):
         self.assertEqual(after["value"], 1)
         self.assertEqual(after["updateEffects"]["list"], [])
         events = json.loads((self.profile / "events/events.json").read_text())["mainEvents"]
-        self.assertEqual(len(events), 6)
+        self.assertEqual(len(events), 7)
         self.assertTrue(next(e for e in events if e["eventId"] == "cheer")["active"])
 
     def test_settings_merge_keeps_the_streamers_other_settings(self):

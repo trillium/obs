@@ -11,6 +11,7 @@ the script that imports them. Nothing here holds a token or key.
 | `setup/timers.json` | One timer: every 20 minutes, after at least 10 chat lines, rotates `!socials` and `!commands` |
 | `setup/counters.json` | The counter that remembers which one the timer posted last |
 | `setup/settings.json` | Switches overlay instances on so alerts reach the `Stream 1080p` overlay |
+| (in `commands.json`, `events.json`) | Co-working commands `!timer`, `!task`, `!done`, `!drop`, `!mytask`, `!clear`, and a stream-online event that resets the co-working page; see Co-working below |
 | `rowing-snapshot.py` | What `!rowing` runs: reads the PM5 bridge and prints one chat line |
 | `build-setup.py` | Generates `setup/*.json` (edit this, not the JSON; `--check` fails if stale) |
 | `install.py` | Imports the setup into a profile |
@@ -40,6 +41,30 @@ the script that imports them. Nothing here holds a token or key.
   reachable when the bridge is down.
 - **Timer** runs only while live (`onlyWhenLive`), so it never posts offline.
 - Commands have a 10-15 second shared cooldown and a 30 second per-viewer one.
+
+## Co-working
+
+The control center's `/cowork` page (an OBS browser source) and `/api/cowork`
+hold a 50 minute work / 10 minute break timer and a chat task list. Firebot's
+HTTP Request effects call the API at `http://localhost:7400/api/cowork`, so
+the control center must run on the same machine as Firebot.
+
+- `!timer start|pause|stop`: streamer and mods only (a Firebot permissions
+  restriction). `start` resumes a paused timer.
+- `!task <text>` adds or replaces your task; `!done` and `!drop` end it;
+  `!mytask` shows it. `!clear` empties the list (streamer and mods only).
+  The list holds 10 rows.
+- When the stream goes online, the Stream online event calls `action=reset`:
+  an empty list and no sprint carried over.
+- Viewer text is sent URL-encoded in the query string (`$encodeForUrl`), and
+  the API's one-line answer (`format=text`) is posted back to chat.
+- Names use the color the API is given (`color=#rrggbb`); Firebot 5.66.7 has
+  no chat-color variable, so the commands send none and a name gets a fixed
+  color derived from the login.
+- The API does not check who is calling: it listens on the local network, so
+  the mod-only rule is Firebot's. Do not expose port 7400 beyond the tailnet.
+
+By hand: `curl -X POST 'localhost:7400/api/cowork?action=start&format=text'`.
 
 ## Importing
 
