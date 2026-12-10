@@ -1,8 +1,6 @@
 // Intent: the task's goal for part github-events - only public repositories
 // appear, polling reuses the ETag within the rate limit, toasts show one at a
 // time for 6 s, and chat posts only for releases and merged PRs, once a minute.
-// Review findings (OBS-39) added the merged-action, title-lookup,
-// chat-variable, single-flight and error cases below.
 // fixtures/public-events.json is trimmed from live api.github.com answers.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -144,6 +142,31 @@ test("new events yield toasts with the merged title looked up; private repos nev
 			["105", "Released One"],
 			["103", "Merged #6: Add toasts"],
 		],
+	);
+});
+
+test("only a merged pull request event costs a title lookup", async () => {
+	let now = 1_000_000;
+	let events: GithubEvent[] = [];
+	const gh = fakeGithub(() => events);
+	const poller = new GithubPoller({
+		user: "octo",
+		fetch: gh.f,
+		now: () => now,
+	});
+	await poller.poll();
+	events = [
+		{
+			...E.merged,
+			id: "200",
+			payload: { ...E.merged.payload, action: "labeled" },
+		},
+	];
+	now += 120_000;
+	assert.deepEqual(await poller.poll(), []);
+	assert.equal(
+		gh.calls.some((c) => c.url.includes("/pulls/")),
+		false,
 	);
 });
 

@@ -101,7 +101,10 @@ export class GithubPoller {
 			if (event.public === false) continue;
 			const repo = await this.repoInfo(event.repo.name);
 			const prTitle =
-				repo && !repo.private && event.type === "PullRequestEvent"
+				repo &&
+				!repo.private &&
+				event.type === "PullRequestEvent" &&
+				event.payload.action === "merged"
 					? await this.pullTitle(event)
 					: undefined;
 			const toast = toToast(event, repo, prTitle);
