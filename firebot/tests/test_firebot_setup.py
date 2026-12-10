@@ -250,7 +250,7 @@ class SetupFiles(unittest.TestCase):
         first, second = preset["effects"]["list"]
         self.assertEqual(first["type"], "firebot:run-program")
         self.assertIn("obs-chapter.py", first["programArgs"])
-        self.assertIn("--note-urlencoded=$urlEncode[$presetListArg[note]]",
+        self.assertIn("--note-urlencoded=$encodeForUrl[$presetListArg[note]]",
                       first["programArgs"])
         self.assertEqual(second["type"], "firebot:create-stream-marker")
         self.assertEqual(second["description"], "$presetListArg[note]")
@@ -268,6 +268,19 @@ class SetupFiles(unittest.TestCase):
         listing = next(c for c in read("commands.json")["customCommands"].values()
                        if c["trigger"] == "!commands")["effects"]["list"][0]["message"]
         self.assertNotIn("!marker", listing)
+
+    def test_every_variable_is_one_firebot_registers(self):
+        # An unknown variable makes Firebot skip replacement and send the text as
+        # typed, so a misspelt name would reach OBS and Twitch literally. Names
+        # come from src/backend/variables/builtin and
+        # src/backend/streaming-platforms/twitch/variables of Firebot 5.66.7.
+        known = {"userDisplayName", "encodeForHtml", "encodeForUrl", "raidViewerCount",
+                 "giftCount", "giftReceiverUsername", "cheerBitsAmount", "counter",
+                 "effectOutput", "presetListArg", "arg"}
+        used = set()
+        for path in SETUP.glob("*.json"):
+            used |= set(re.findall(r"\$([A-Za-z]+)", path.read_text()))
+        self.assertLessEqual(used, known)
 
     def test_overlay_instances_switched_on_for_stream_1080p(self):
         # Without this Firebot sends the HTML effect untagged and the overlay

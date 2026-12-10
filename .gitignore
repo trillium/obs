@@ -19,3 +19,7 @@ scenes/macbook-pro-scenes.json
 
 # TS build artifacts
 *.tsbuildinfo
+
+# Python bytecode embeds absolute local paths
+__pycache__/
+*.pyc

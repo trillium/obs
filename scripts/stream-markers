@@ -69,9 +69,9 @@ def read_token(path):
     streamer = data.get("streamer") if isinstance(data, dict) else None
     token = None
     if isinstance(streamer, dict):
-        nested = streamer.get("token")
-        token = streamer.get("access_token") or (
-            nested.get("access_token") if isinstance(nested, dict) else None)
+        # Firebot's account record keeps the OAuth details under "auth".
+        auth = streamer.get("auth")
+        token = auth.get("access_token") if isinstance(auth, dict) else None
     if not token:
         raise Fail("no streamer access token in %s; sign in to Twitch in Firebot "
                    "(Settings > Accounts)" % path)
@@ -160,10 +160,17 @@ def run_tool(argv):
 def recording_chapters(recording):
     out = run_tool(["ffprobe", "-v", "error", "-show_chapters", "-of", "json",
                     str(recording)])
-    chapters = json.loads(out.stdout).get("chapters", [])
-    return sorted(({"seconds": float(c["start_time"]),
-                    "note": (c.get("tags", {}).get("title") or "").strip()}
-                   for c in chapters), key=lambda m: m["seconds"])
+    chapters = sorted(({"seconds": float(c["start_time"]),
+                        "note": (c.get("tags", {}).get("title") or "").strip()}
+                       for c in json.loads(out.stdout).get("chapters", [])),
+                      key=lambda m: m["seconds"])
+    # OBS's Hybrid MP4 muxer writes two chapters of its own: "Start" at 0 s
+    # when the first mark arrives, and "Dummy" at the end when it finishes.
+    if chapters and chapters[0]["note"] == "Start" and chapters[0]["seconds"] < 0.5:
+        chapters = chapters[1:]
+    if chapters and chapters[-1]["note"] == "Dummy":
+        chapters = chapters[:-1]
+    return chapters
 
 
 def recording_duration(recording):
@@ -274,7 +281,7 @@ def parse(argv):
         epilog="The Twitch sign-in is read from Firebot's store; see the file header.")
     parser.add_argument("--video", help="Twitch video id (default: the latest past broadcast)")
     parser.add_argument("--recording", type=Path,
-                        help="local recording (Hybrid MP4 or MOV) to read OBS chapters from")
+                        help="local recording (Hybrid MP4 or Hybrid MOV) to read OBS chapters from")
     parser.add_argument("--no-twitch", action="store_true",
                         help="skip Twitch; use only the recording's chapters")
     parser.add_argument("--cut", action="store_true",
@@ -321,7 +328,7 @@ def main(argv=None):
                                recording_duration(args.recording))
             if not chapters:
                 sections += ["note: this recording has no chapters. OBS writes them "
-                             "only in Hybrid MP4 or MOV (Settings > Output > Recording "
+                             "only in Hybrid MP4 or Hybrid MOV (Settings > Output > Recording "
                              "> Recording Format), and only for marks made while "
                              "recording.", ""]
         print("\n".join(sections).rstrip())

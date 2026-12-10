@@ -62,7 +62,7 @@ class FakeTwitch:
                 self.end_headers()
                 self.wfile.write(data)
 
-        self.videos, self.status = videos, status
+        self.videos, self.status, self.markers_fixture = videos, status, None
         self.server = HTTPServer(("127.0.0.1", 0), Handler)
         self.url = "http://127.0.0.1:%d" % self.server.server_port
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -75,6 +75,8 @@ class FakeTwitch:
         if path == "/helix/videos":
             return 200, fixture(self.videos)
         if path == "/helix/streams/markers":
+            if self.markers_fixture:
+                return 200, fixture(self.markers_fixture)
             return 200, fixture("markers-page2" if query.get("after") else "markers-page1")
         return 404, {}
 
@@ -121,8 +123,9 @@ class TwitchRead(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.auth = self.tmp / "auth-twitch.json"
-        self.auth.write_text(json.dumps({"streamer": {"access_token": TOKEN,
-                                                      "refresh_token": "scratch-refresh"}}))
+        self.auth.write_text(json.dumps({"streamer": {
+            "username": "twitchdev", "channelId": "141981764", "loggedIn": True,
+            "auth": {"access_token": TOKEN, "refresh_token": "scratch-refresh"}}}))
         self.twitch = FakeTwitch()
         self.addCleanup(self.twitch.close)
 
@@ -171,10 +174,16 @@ class TwitchRead(unittest.TestCase):
         out = self.cli()
         self.assertEqual(out.returncode, 1)
         self.assertIn("no Twitch sign-in found", out.stderr)
-        self.auth.write_text('{"streamer": {"refresh_token": "x"}}')
+        self.auth.write_text('{"streamer": {"auth": {"refresh_token": "x"}}}')
         out = self.cli()
         self.assertIn("no streamer access token", out.stderr)
         self.assertNotIn("x\n", out.stderr.replace("access token", ""))
+
+    def test_broadcast_with_no_markers_says_so_and_succeeds(self):
+        self.twitch.markers_fixture = "markers-none"
+        out = self.cli()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("no markers", out.stdout)
 
     def test_named_video_skips_the_video_lookup(self):
         out = self.cli("--video", "2345678901")
@@ -208,20 +217,23 @@ class Recording(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp())
         cls.rec = cls.tmp / "rec.mp4"
-        # ffmpeg's MP4 muxer starts the first chapter at 0 whatever it is given,
-        # so the test recording opens with one at 0.
-        make_recording(cls.rec, 200, [(0, "opening"), (10, "early moment"), (120, "mid moment"),
-                                      (195, "late moment")])
+        # Shaped like an OBS Hybrid MP4: its own "Start" chapter at 0 s (ffmpeg's
+        # MP4 muxer also forces the first chapter to 0) and a "Dummy" at the end.
+        make_recording(cls.rec, 200, [(0, "Start"), (10, "early moment"),
+                                      (120, "mid moment"), (195, "late moment"),
+                                      (199, "Dummy")])
 
     def test_ffprobe_sees_the_chapters_the_test_recording_was_given(self):
         titles = [c["tags"]["title"] for c in subprocess_chapters(self.rec)]
-        self.assertEqual(titles, ["opening", "early moment", "mid moment", "late moment"])
+        self.assertEqual(titles, ["Start", "early moment", "mid moment", "late moment", "Dummy"])
 
     def test_lists_come_from_the_recordings_chapters_without_twitch(self):
         out = run_cli("--no-twitch", "--recording", str(self.rec))
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("0:00 Start\n0:10 early moment\n2:00 mid moment\n3:15 late moment",
                       out.stdout)
+        self.assertNotIn("Dummy", out.stdout)  # OBS's end-of-recording chapter
+        self.assertNotIn("Start  (", out.stdout)  # no highlight for OBS's own Start
         self.assertIn("0:10  early moment  (clip 0:00 to 1:10)", out.stdout)
         self.assertIn("3:15  late moment  (clip 2:45 to 3:20)", out.stdout)  # ends at 200 s
 
@@ -231,12 +243,11 @@ class Recording(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         clips = sorted(out_dir.glob("*.mp4"))
         self.assertEqual([c.name for c in clips], [
-            "rec-mark-01-0-00-00-opening.mp4",
-            "rec-mark-02-0-00-10-early-moment.mp4",
-            "rec-mark-03-0-02-00-mid-moment.mp4",
-            "rec-mark-04-0-03-15-late-moment.mp4"])
+            "rec-mark-01-0-00-10-early-moment.mp4",
+            "rec-mark-02-0-02-00-mid-moment.mp4",
+            "rec-mark-03-0-03-15-late-moment.mp4"])
         # stream copy starts on the keyframe at or before the cut (every 1 s)
-        want = [60, 70, 90, 35]  # seconds: 0-60, 0-70, 90-180, 165-200
+        want = [70, 90, 35]  # seconds: 0-70, 90-180, 165-200
         for clip, length in zip(clips, want):
             got = float(probe(clip, "format=duration")["format"]["duration"])
             self.assertAlmostEqual(got, length, delta=1.5, msg=clip.name)
@@ -256,7 +267,7 @@ class Recording(unittest.TestCase):
         out = run_cli("--no-twitch", "--recording", str(plain), "--cut",
                       "--out", str(self.tmp / "clips-c"))
         self.assertEqual(out.returncode, 1)
-        self.assertIn("Hybrid MP4 or MOV", out.stdout)
+        self.assertIn("Hybrid MP4 or Hybrid MOV", out.stdout)
         self.assertIn("nothing to cut", out.stderr)
         self.assertFalse((self.tmp / "clips-c").exists())
 

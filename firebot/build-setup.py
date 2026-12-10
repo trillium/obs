@@ -516,8 +516,9 @@ def build_currency():
 
 
 def mark_moment_effects():
-    """The OBS chapter goes first: it works for a local recording even when
-    the channel is offline, while Create Stream Marker fails unless live."""
+    """Firebot runs the next effect after one fails, so the order does not
+    protect either mark; the chapter is listed first because it also works
+    while the channel is offline."""
     note = "$presetListArg[note]"
     return [
         {
@@ -527,7 +528,7 @@ def mark_moment_effects():
             "programPath": ROWING_PROGRAM,
             # The note is URL-encoded and attached with "=" so that nothing a
             # viewer types can change how Run Program splits the line.
-            "programArgs": "%s --note-urlencoded=$urlEncode[%s]" % (CHAPTER_SCRIPT, note),
+            "programArgs": "%s --note-urlencoded=$encodeForUrl[%s]" % (CHAPTER_SCRIPT, note),
             "waitForFinish": True,
             "hideWindow": True,
             "runDetached": False,

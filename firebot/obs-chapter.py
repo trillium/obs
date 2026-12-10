@@ -2,7 +2,7 @@
 """Add a chapter to OBS's current recording through obs-websocket (stdlib only).
 
 What Firebot's "Mark moment" preset runs. Needs OBS recording to Hybrid MP4
-or MOV; other formats have no chapters and OBS answers with an error.
+or Hybrid MOV; other formats have no chapters and OBS answers with an error.
 
   python3 obs-chapter.py --note-urlencoded=<text>   # the note, URL-encoded
   python3 obs-chapter.py --note "my note"

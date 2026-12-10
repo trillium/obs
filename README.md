@@ -69,7 +69,7 @@ scripts/stream-markers --recording rec.mp4 --cut         # clips: 30 s before to
 - Needs `uv`, and `ffmpeg`/`ffprobe` for the recording and clips.
 - Twitch's **Store past broadcasts** must be on, or there is no past broadcast to read markers from.
 - The Twitch sign-in is read at run time from Firebot's `auth-twitch.json` and sent only as a header: never an argument, never printed. If Twitch rejects it, open Firebot for a minute so it refreshes the token.
-- Chapters exist only in Hybrid MP4 or MOV recordings. Clips are stream-copied (start on the keyframe at or before the cut); `--reencode` makes them frame-exact.
+- Chapters exist only in Hybrid MP4 or Hybrid MOV recordings (not plain MP4, MOV or MKV). Clips are stream-copied (start on the keyframe at or before the cut); `--reencode` makes them frame-exact.
 - `scripts/test-stream-markers` runs against a local stand-in for Twitch and real ffmpeg on generated recordings.
 
 ### `stream-mode` — Lean the MacBook Down for a Stream

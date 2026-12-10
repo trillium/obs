@@ -531,7 +531,7 @@
           "type": "firebot:run-program",
           "active": true,
           "programPath": "/usr/bin/python3",
-          "programArgs": "__HOME__/.local/share/firebot-basics/obs-chapter.py --note-urlencoded=$urlEncode[$presetListArg[note]]",
+          "programArgs": "__HOME__/.local/share/firebot-basics/obs-chapter.py --note-urlencoded=$encodeForUrl[$presetListArg[note]]",
           "waitForFinish": true,
           "hideWindow": true,
           "runDetached": false
