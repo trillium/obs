@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""Generate the Firebot setup files in firebot/setup/ (stdlib only).
+
+The JSON files are the importable product; this script is their source so
+the alert markup, command text and ids live in one readable place.
+
+  python3 firebot/build-setup.py            # rewrite firebot/setup/*.json
+  python3 firebot/build-setup.py --check    # exit 1 if the files are stale
+
+Ids are uuid5 of a fixed namespace, so re-running never changes them and
+install.py can update an earlier import in place instead of duplicating it.
+"""
+
+import argparse
+import json
+import sys
+import uuid
+from pathlib import Path
+
+SETUP_DIR = Path(__file__).resolve().parent / "setup"
+NAMESPACE = uuid.UUID("5d3c2b1a-0f4e-4a6b-9c8d-7e6f5a4b3c2d")
+OVERLAY_INSTANCE = "Stream 1080p"
+
+# Taken from the Twitch channel's About panels. Any link not found there is
+# left out rather than guessed: the channel shows no Discord invite and no
+# YouTube link, so !discord ships inactive and carries no URL.
+LINKS = {
+    "Website": "https://trilliumsmith.com/",
+    "Bluesky": "https://bsky.app/profile/trillium.is",
+    "LinkedIn": "https://www.linkedin.com/in/trilliumsmith/",
+}
+
+# install.py swaps this for the real home folder: Run Program does not expand ~.
+HOME_TOKEN = "__HOME__"
+ROWING_PROGRAM = "/usr/bin/python3"
+ROWING_SCRIPT = HOME_TOKEN + "/.local/share/firebot-basics/rowing-snapshot.py"
+
+ROTATION_COUNTER = "firebotBasicsTimerRotation"
+TIMER_INTERVAL_SECONDS = 20 * 60
+TIMER_REQUIRED_CHAT_LINES = 10
+
+
+def uid(name):
+    return str(uuid.uuid5(NAMESPACE, name))
+
+
+def effect_list(name, effects):
+    return {"id": uid("list:" + name), "list": effects}
+
+
+def chat(name, message):
+    return {
+        "id": uid("chat:" + name),
+        "type": "firebot:chat",
+        "active": True,
+        "message": message,
+        "chatter": "Streamer",
+        "me": False,
+        "sendAsReply": False,
+    }
+
+
+def alert_html(css_class, kicker, accent, headline, detail):
+    detail_html = (
+        '<div style="font-size:30px;color:#cfd2dc;margin-top:6px">%s</div>' % detail
+        if detail else ""
+    )
+    return (
+        '<div class="%s" style="position:absolute;left:380px;top:40px;width:1160px;'
+        "min-height:130px;box-sizing:border-box;padding:18px 44px;"
+        "background:rgba(18,18,28,.92);border:4px solid %s;border-radius:22px;"
+        "box-shadow:0 8px 30px rgba(0,0,0,.5);color:#fff;"
+        "font-family:-apple-system,'Helvetica Neue',Arial,sans-serif\">"
+        '<div style="font-size:26px;font-weight:700;letter-spacing:6px;color:%s">%s</div>'
+        '<div style="font-size:56px;font-weight:800;line-height:1.15">%s</div>'
+        "%s</div>"
+    ) % (css_class, accent, accent, kicker, headline, detail_html)
+
+
+def alert_effect(name, kicker, accent, headline, detail):
+    css_class = "fbb-alert-" + name
+    return {
+        "id": uid("alert-effect:" + name),
+        "type": "firebot:html",
+        "active": True,
+        "html": alert_html(css_class, kicker, accent, headline, detail),
+        "length": 8,
+        "removal": css_class,
+        "enterAnimation": "fadeInDown",
+        "enterDuration": "1",
+        "inbetweenAnimation": "none",
+        "inbetweenDelay": "",
+        "inbetweenDuration": "",
+        "inbetweenRepeat": "",
+        "exitAnimation": "fadeOutUp",
+        "exitDuration": "1",
+        "overlayInstance": OVERLAY_INSTANCE,
+    }
+
+
+def display_name(variable="$userDisplayName"):
+    # Twitch display names can hold characters that are unsafe in HTML.
+    return "$encodeForHtml[%s]" % variable
+
+
+# (event id, active, alert name, kicker, accent, headline, detail). Sub, gift
+# and cheer events are built but inactive: the channel is not a Twitch
+# Affiliate yet, so Twitch never sends them. Flip them on in Firebot's
+# Events tab (or re-run install.py after changing `active` here) at Affiliate.
+ALERTS = [
+    ("follow", True, "follow", "NEW FOLLOWER", "#4cc9f0",
+     display_name(), "Thanks for following!"),
+    ("raid", True, "raid", "INCOMING RAID", "#f72585",
+     display_name(), "raiding with $raidViewerCount viewers"),
+    ("sub", False, "sub", "NEW SUBSCRIBER", "#b388ff",
+     display_name(), "Thanks for subscribing!"),
+    ("community-subs-gifted", False, "gift-community", "GIFT SUBS", "#ffb703",
+     display_name(), "gifted $giftCount subs to the community"),
+    ("subs-gifted", False, "gift-single", "GIFT SUB", "#ffb703",
+     display_name(), "gifted a sub to " + display_name("$giftReceiverUsername")),
+    ("cheer", False, "cheer", "CHEER", "#06d6a0",
+     display_name(), "cheered $cheerBitsAmount bits"),
+]
+
+
+def build_events():
+    events = []
+    for event_id, active, name, kicker, accent, headline, detail in ALERTS:
+        events.append({
+            "id": uid("event:" + name),
+            "name": "Alert: " + kicker.title(),
+            "active": active,
+            "sourceId": "twitch",
+            "eventId": event_id,
+            "effects": effect_list("event:" + name,
+                                   [alert_effect(name, kicker, accent, headline, detail)]),
+        })
+    return {"mainEvents": events}
+
+
+def custom_command(key, trigger, description, effects, active=True,
+                   user_cooldown=30, global_cooldown=10):
+    return {
+        "id": uid("command:" + key),
+        "name": key,
+        "type": "custom",
+        "active": active,
+        "trigger": trigger,
+        "description": description,
+        "autoDeleteTrigger": False,
+        "scanWholeMessage": False,
+        "treatQuotedTextAsSingleArg": False,
+        "ignoreBot": True,
+        "ignoreStreamer": False,
+        "ignoreWhispers": True,
+        "cooldown": {"global": global_cooldown, "user": user_cooldown},
+        "effects": effect_list("command:" + key, effects),
+        "restrictionData": {"restrictions": [], "mode": "all"},
+        "aliases": [],
+        "subCommands": [],
+        "sortTags": [],
+        "count": 0,
+    }
+
+
+def build_commands():
+    socials = " | ".join("%s %s" % (n, u) for n, u in LINKS.items())
+    voice = (
+        "I write code hands-free with Talon Voice: I speak short commands "
+        "instead of typing, and the alphabet comes from Talon too. "
+        "Cursorless adds the colored dots over each word on screen, so I can "
+        "say which one to change. Ask me how it works!"
+    )
+    rowing = [
+        {
+            "id": uid("effect:rowing-program"),
+            "type": "firebot:run-program",
+            "active": True,
+            "programPath": ROWING_PROGRAM,
+            "programArgs": ROWING_SCRIPT,
+            "waitForFinish": True,
+            "hideWindow": True,
+            "runDetached": False,
+        },
+        chat("rowing", "$effectOutput[programResponse]"),
+    ]
+
+    # The chat-list text is built after the commands below so it only names
+    # commands that are active (no pointer to the inactive !discord).
+    commands = [
+        custom_command("socials", "!socials", "Links from the channel's panels",
+                       [chat("socials", "Find me elsewhere: " + socials)]),
+        custom_command("discord", "!discord",
+                       "Inactive: the channel panels show no Discord link yet",
+                       [chat("discord", "There is no Discord server link on this channel yet.")],
+                       active=False),
+        custom_command("lurk", "!lurk", "Thanks a lurker",
+                       [chat("lurk", "$userDisplayName is lurking. Thanks for hanging out, "
+                                     "and enjoy the stream!")]),
+        custom_command("rowing", "!rowing",
+                       "Current rowing session, read from the PM5 bridge",
+                       rowing, user_cooldown=30, global_cooldown=15),
+        custom_command("voice", "!voice", "What Talon is and how the streamer uses it",
+                       [chat("voice", voice)]),
+    ]
+    active_triggers = ["!commands"] + [c["trigger"] for c in commands if c["active"]]
+    active_triggers.append("!uptime")
+    commands.insert(0, custom_command(
+        "commands", "!commands", "Lists the chat commands",
+        [chat("commands", "Chat commands: " + ", ".join(sorted(active_triggers)))]))
+
+    return {
+        "customCommands": {c["id"]: c for c in commands},
+        # Firebot's own !commands posts a firebot.app profile link and uploads
+        # the command list to Firebot's cloud; ours lists the commands in chat.
+        "systemCommandOverrides": {
+            "firebot:commandlist": {
+                "id": "firebot:commandlist",
+                "active": False,
+                "trigger": "!commands",
+                "cooldown": {"user": 0, "global": 0},
+            }
+        },
+    }
+
+
+def build_counters():
+    counter_id = uid("counter:rotation")
+    return {counter_id: {
+        "id": counter_id,
+        "name": ROTATION_COUNTER,
+        "value": 0,
+        "saveToTxtFile": False,
+        # Firebot runs these after every update and throws when they are absent.
+        "updateEffects": effect_list("counter-update", []),
+        "minimumEffects": effect_list("counter-minimum", []),
+        "maximumEffects": effect_list("counter-maximum", []),
+    }}
+
+
+def run_command_effect(key):
+    return {
+        "id": uid("effect:timer-run-" + key),
+        "type": "firebot:runcommand",
+        "active": True,
+        "commandType": "custom",
+        "commandId": uid("command:" + key),
+        "args": "",
+        "enforceRestrictions": False,
+    }
+
+
+def set_counter_effect(key, counter_id, value):
+    return {
+        "id": uid("effect:timer-set-" + key),
+        "type": "firebot:update-counter",
+        "active": True,
+        "counterId": counter_id,
+        "mode": "set",
+        "value": str(value),
+    }
+
+
+def build_timers():
+    counter_id = next(iter(build_counters()))
+    rotation = {
+        "id": uid("effect:timer-rotation"),
+        "type": "firebot:conditional-effects",
+        "active": True,
+        "ifs": [{
+            "id": uid("if:timer-socials"),
+            "conditionData": {
+                "mode": "all",
+                "conditions": [{
+                    "id": uid("cond:timer-socials"),
+                    "type": "firebot:custom",
+                    "leftSideValue": "$counter[%s]" % ROTATION_COUNTER,
+                    "comparisonType": "is",
+                    "rightSideValue": "0",
+                }],
+            },
+            "effectData": effect_list("timer-socials", [
+                run_command_effect("socials"),
+                set_counter_effect("to-1", counter_id, 1),
+            ]),
+        }],
+        "otherwiseEffectData": effect_list("timer-commands", [
+            run_command_effect("commands"),
+            set_counter_effect("to-0", counter_id, 0),
+        ]),
+    }
+    timer_id = uid("timer:rotation")
+    return {timer_id: {
+        "id": timer_id,
+        "name": "Rotate !socials and !commands",
+        "active": True,
+        "interval": TIMER_INTERVAL_SECONDS,
+        "requiredChatLines": TIMER_REQUIRED_CHAT_LINES,
+        "onlyWhenLive": True,
+        "effects": effect_list("timer", [rotation]),
+        "sortTags": [],
+    }}
+
+
+def build_settings():
+    # Firebot only tags an HTML effect with its overlay instance when instances
+    # are switched on and the name is registered; without the tag the Stream
+    # 1080p overlay page logs "Event is for a different instance" and drops it.
+    return {"settings": {"useOverlayInstances": True,
+                         "overlayInstances": [OVERLAY_INSTANCE]}}
+
+
+def build_all():
+    return {
+        "settings.json": build_settings(),
+        "commands.json": build_commands(),
+        "events.json": build_events(),
+        "timers.json": build_timers(),
+        "counters.json": build_counters(),
+    }
+
+
+def render(data):
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--check", action="store_true",
+                        help="fail if firebot/setup/ differs from what this script generates")
+    args = parser.parse_args()
+    stale = []
+    for name, data in build_all().items():
+        path = SETUP_DIR / name
+        text = render(data)
+        if args.check:
+            if not path.exists() or path.read_text() != text:
+                stale.append(name)
+        else:
+            SETUP_DIR.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+            print("wrote", path)
+    if stale:
+        print("stale: " + ", ".join(stale) + " (run python3 firebot/build-setup.py)")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

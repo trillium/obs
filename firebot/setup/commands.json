@@ -1,0 +1,265 @@
+{
+  "customCommands": {
+    "2b367c88-4f8c-5837-aaf7-8e0eacdf9435": {
+      "id": "2b367c88-4f8c-5837-aaf7-8e0eacdf9435",
+      "name": "commands",
+      "type": "custom",
+      "active": true,
+      "trigger": "!commands",
+      "description": "Lists the chat commands",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 10,
+        "user": 30
+      },
+      "effects": {
+        "id": "99807d1c-b539-525e-9aa5-56768a1ed36b",
+        "list": [
+          {
+            "id": "03a52834-a687-569b-801a-7c70608bbe60",
+            "type": "firebot:chat",
+            "active": true,
+            "message": "Chat commands: !commands, !lurk, !rowing, !socials, !uptime, !voice",
+            "chatter": "Streamer",
+            "me": false,
+            "sendAsReply": false
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    },
+    "266ec784-0ced-5336-a1e9-cb5f7326e551": {
+      "id": "266ec784-0ced-5336-a1e9-cb5f7326e551",
+      "name": "socials",
+      "type": "custom",
+      "active": true,
+      "trigger": "!socials",
+      "description": "Links from the channel's panels",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 10,
+        "user": 30
+      },
+      "effects": {
+        "id": "8c315169-a3c3-518b-be9e-0ed938302921",
+        "list": [
+          {
+            "id": "9151fe71-29aa-5cdd-a8b2-729ce275df3e",
+            "type": "firebot:chat",
+            "active": true,
+            "message": "Find me elsewhere: Website https://trilliumsmith.com/ | Bluesky https://bsky.app/profile/trillium.is | LinkedIn https://www.linkedin.com/in/trilliumsmith/",
+            "chatter": "Streamer",
+            "me": false,
+            "sendAsReply": false
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    },
+    "4050ae9c-4938-55c6-a682-c8db44cce477": {
+      "id": "4050ae9c-4938-55c6-a682-c8db44cce477",
+      "name": "discord",
+      "type": "custom",
+      "active": false,
+      "trigger": "!discord",
+      "description": "Inactive: the channel panels show no Discord link yet",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 10,
+        "user": 30
+      },
+      "effects": {
+        "id": "0d4903e1-39d9-5d4a-99a4-03299cc3b650",
+        "list": [
+          {
+            "id": "5d2de63e-aadd-5364-bfa9-3fc1ab6dcfac",
+            "type": "firebot:chat",
+            "active": true,
+            "message": "There is no Discord server link on this channel yet.",
+            "chatter": "Streamer",
+            "me": false,
+            "sendAsReply": false
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    },
+    "addd758d-2ba0-5e18-83a8-d58ecf7cff12": {
+      "id": "addd758d-2ba0-5e18-83a8-d58ecf7cff12",
+      "name": "lurk",
+      "type": "custom",
+      "active": true,
+      "trigger": "!lurk",
+      "description": "Thanks a lurker",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 10,
+        "user": 30
+      },
+      "effects": {
+        "id": "c2572da6-2fdb-5167-9773-e731f3e954e0",
+        "list": [
+          {
+            "id": "0f1acaea-ff92-52af-9b78-55c67192fef2",
+            "type": "firebot:chat",
+            "active": true,
+            "message": "$userDisplayName is lurking. Thanks for hanging out, and enjoy the stream!",
+            "chatter": "Streamer",
+            "me": false,
+            "sendAsReply": false
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    },
+    "f9b2d6b8-c0a7-50c4-9d48-3735de2757c7": {
+      "id": "f9b2d6b8-c0a7-50c4-9d48-3735de2757c7",
+      "name": "rowing",
+      "type": "custom",
+      "active": true,
+      "trigger": "!rowing",
+      "description": "Current rowing session, read from the PM5 bridge",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 15,
+        "user": 30
+      },
+      "effects": {
+        "id": "f8a163c0-6607-5feb-93f3-a69ecb77cfe9",
+        "list": [
+          {
+            "id": "c4af4b5e-5789-5ce3-acb9-da3695c78031",
+            "type": "firebot:run-program",
+            "active": true,
+            "programPath": "/usr/bin/python3",
+            "programArgs": "__HOME__/.local/share/firebot-basics/rowing-snapshot.py",
+            "waitForFinish": true,
+            "hideWindow": true,
+            "runDetached": false
+          },
+          {
+            "id": "88d564b6-2e41-532d-9f13-60bb711bdd1d",
+            "type": "firebot:chat",
+            "active": true,
+            "message": "$effectOutput[programResponse]",
+            "chatter": "Streamer",
+            "me": false,
+            "sendAsReply": false
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    },
+    "8a898f86-4690-5e78-a390-d923365249b7": {
+      "id": "8a898f86-4690-5e78-a390-d923365249b7",
+      "name": "voice",
+      "type": "custom",
+      "active": true,
+      "trigger": "!voice",
+      "description": "What Talon is and how the streamer uses it",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 10,
+        "user": 30
+      },
+      "effects": {
+        "id": "bf723792-4f2c-5fe0-b9e9-811f3257213a",
+        "list": [
+          {
+            "id": "9911d3f5-1c9e-5e9e-b645-1762cde88762",
+            "type": "firebot:chat",
+            "active": true,
+            "message": "I write code hands-free with Talon Voice: I speak short commands instead of typing, and the alphabet comes from Talon too. Cursorless adds the colored dots over each word on screen, so I can say which one to change. Ask me how it works!",
+            "chatter": "Streamer",
+            "me": false,
+            "sendAsReply": false
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    }
+  },
+  "systemCommandOverrides": {
+    "firebot:commandlist": {
+      "id": "firebot:commandlist",
+      "active": false,
+      "trigger": "!commands",
+      "cooldown": {
+        "user": 0,
+        "global": 0
+      }
+    }
+  }
+}

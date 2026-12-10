@@ -1,0 +1,82 @@
+{
+  "b302e218-ee1b-55ea-8b3d-d178a498b0e3": {
+    "id": "b302e218-ee1b-55ea-8b3d-d178a498b0e3",
+    "name": "Rotate !socials and !commands",
+    "active": true,
+    "interval": 1200,
+    "requiredChatLines": 10,
+    "onlyWhenLive": true,
+    "effects": {
+      "id": "585e02b9-5dae-52c2-bdc0-e2c161c5cf57",
+      "list": [
+        {
+          "id": "8b3594c6-e01b-5e92-8c1f-a875e21079e2",
+          "type": "firebot:conditional-effects",
+          "active": true,
+          "ifs": [
+            {
+              "id": "87112217-e2b6-5a71-a1ac-9a306bdcc159",
+              "conditionData": {
+                "mode": "all",
+                "conditions": [
+                  {
+                    "id": "65c9bfc8-4c14-592e-9595-5606e398ef97",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$counter[firebotBasicsTimerRotation]",
+                    "comparisonType": "is",
+                    "rightSideValue": "0"
+                  }
+                ]
+              },
+              "effectData": {
+                "id": "96e8e545-c89f-52db-8bde-7bb4379101e6",
+                "list": [
+                  {
+                    "id": "abe9d3f6-3162-5a55-9ae0-6c5fd5fc8810",
+                    "type": "firebot:runcommand",
+                    "active": true,
+                    "commandType": "custom",
+                    "commandId": "266ec784-0ced-5336-a1e9-cb5f7326e551",
+                    "args": "",
+                    "enforceRestrictions": false
+                  },
+                  {
+                    "id": "dcc84c92-7fc9-59ae-9042-51ae98efb27f",
+                    "type": "firebot:update-counter",
+                    "active": true,
+                    "counterId": "d2534d84-8556-5716-a157-9b39416cbfc2",
+                    "mode": "set",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          ],
+          "otherwiseEffectData": {
+            "id": "b378ca71-3053-5483-aef3-21a201466dfc",
+            "list": [
+              {
+                "id": "3f816fb6-93c2-5586-a8e9-d5cbaacdabf4",
+                "type": "firebot:runcommand",
+                "active": true,
+                "commandType": "custom",
+                "commandId": "2b367c88-4f8c-5837-aaf7-8e0eacdf9435",
+                "args": "",
+                "enforceRestrictions": false
+              },
+              {
+                "id": "39c2f6b8-07f4-568e-8f9a-fb7758ffbc26",
+                "type": "firebot:update-counter",
+                "active": true,
+                "counterId": "d2534d84-8556-5716-a157-9b39416cbfc2",
+                "mode": "set",
+                "value": "0"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "sortTags": []
+  }
+}

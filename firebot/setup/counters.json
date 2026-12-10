@@ -1,0 +1,20 @@
+{
+  "d2534d84-8556-5716-a157-9b39416cbfc2": {
+    "id": "d2534d84-8556-5716-a157-9b39416cbfc2",
+    "name": "firebotBasicsTimerRotation",
+    "value": 0,
+    "saveToTxtFile": false,
+    "updateEffects": {
+      "id": "86544d0b-fa04-5bd5-80c3-8ff6a552595d",
+      "list": []
+    },
+    "minimumEffects": {
+      "id": "7106b541-9bdf-5786-9b19-b27aa6688f46",
+      "list": []
+    },
+    "maximumEffects": {
+      "id": "bb59a5da-bfd2-5771-b2ac-f33e5ba51d0f",
+      "list": []
+    }
+  }
+}

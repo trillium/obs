@@ -1,0 +1,99 @@
+# Firebot setup (alerts, chat commands, timer)
+
+Setup files for Firebot 5.66.7 (Main profile) on the streaming MacBook, plus
+the script that imports them. Nothing here holds a token or key.
+
+| File | What it is |
+| --- | --- |
+| `setup/commands.json` | Custom commands `!commands`, `!socials`, `!discord`, `!lurk`, `!rowing`, `!voice`, and an override that turns Firebot's own `!commands` off |
+| `setup/events.json` | Overlay alerts for follow, raid, sub, gift (community and single) and cheer |
+| `setup/timers.json` | One timer: every 20 minutes, after at least 10 chat lines, rotates `!socials` and `!commands` |
+| `setup/counters.json` | The counter that remembers which one the timer posted last |
+| `setup/settings.json` | Switches overlay instances on so alerts reach the `Stream 1080p` overlay |
+| `rowing-snapshot.py` | What `!rowing` runs: reads the PM5 bridge and prints one chat line |
+| `build-setup.py` | Generates `setup/*.json` (edit this, not the JSON; `--check` fails if stale) |
+| `install.py` | Imports the setup into a profile |
+| `tests/` | `python3 firebot/tests/test_firebot_setup.py` |
+
+`!uptime` is Firebot's own command and stays as it is.
+
+## What each piece does
+
+- **Alerts** show for 8 seconds as a banner at the top of the `Stream 1080p`
+  overlay (x 380 to 1540, y 40 to 170), clear of the side chat panel. Follow
+  and raid are on. Sub, gift and cheer are built but switched **off**: Twitch
+  sends those events only to Affiliates. When the channel becomes an
+  Affiliate, switch them on in Firebot's Events tab; later imports keep
+  whatever you chose.
+- **Links** come from the Twitch channel's About panels: website, Bluesky and
+  LinkedIn. The panels show no Discord or YouTube link, so none is used and
+  `!discord` ships **inactive**. To enable it, put the invite in the `discord`
+  command in `build-setup.py` and set `active=True`, rebuild, import again.
+- **`!commands`** lists the active commands in chat. Firebot's built-in
+  `!commands` is switched off because it uploads the command list to
+  firebot.app and posts a link there.
+- **`!rowing`** runs `rowing-snapshot.py` with `/usr/bin/python3`, which asks
+  the bridge on the tailnet for its latest reading. It says nobody is rowing
+  when the bridge is silent or the erg is not linked, and that the feed is not
+  reachable when the bridge is down.
+- **Timer** runs only while live (`onlyWhenLive`), so it never posts offline.
+- Commands have a 10-15 second shared cooldown and a 30 second per-viewer one.
+
+## Importing
+
+Do this only when **not live**, with **Firebot quit**.
+
+1. Check the channel is offline and OBS is not streaming or recording.
+2. Quit Firebot.
+3. From a copy of this repo on the MacBook:
+
+   ```bash
+   python3 firebot/install.py --confirmed-offline --dry-run   # what it would write
+   python3 firebot/install.py --confirmed-offline
+   ```
+
+`install.py` refuses unless you pass `--confirmed-offline`, refuses while
+Firebot runs, takes the shared stream-edit lock
+(`~/.local/state/stream-edits.lock`, made with `mkdir`; pass `--lock-held`
+if your session already holds it), copies the whole profile to
+`~/Library/Application Support/Firebot/v5/backups/firebot-basics-<time>/Main`
+(this copy holds Twitch sign-in data: keep it out of git), then merges. It
+replaces its own records by id, keeps your other commands, events and timers,
+and keeps the counter's value. It also copies `rowing-snapshot.py` to
+`~/.local/share/firebot-basics/`.
+
+To undo: quit Firebot and copy the backup folder's contents back over
+`profiles/Main`.
+
+Overlay instances: the import turns on Firebot's "use overlay instances"
+setting and registers `Stream 1080p`. Without it Firebot sends the alert
+untagged and the overlay page drops it ("Event is for a different instance").
+The `Stream 1080p` page now ignores effects that name no instance, so give
+every overlay effect you add that instance.
+
+`--no-chat` imports a chat-silent copy (every Chat effect becomes a log line)
+for local tests, with `--data-dir` pointing at a scratch copy of the data
+folder. Launch a test Firebot against it with a dummy first argument, because
+Firebot skips the first one:
+
+```bash
+"/Applications/Firebot.app/Contents/MacOS/Firebot v5" test --fbuser-data-directory=/path/to/scratch
+```
+
+Without the dummy argument the flag is ignored and Firebot opens the real
+profile.
+
+## Checks
+
+- Commands: `curl localhost:7472/api/v1/commands/custom` and
+  `.../commands/system` list every command.
+- Alerts: post an alert's effects to `POST /api/v1/effects` with a
+  `triggerData` holding `username` and `userDisplayName`, with the
+  `Stream 1080p` overlay open. That API runs effects as an API trigger, where
+  event-only variables such as `$raidViewerCount` are refused, so test those
+  by swapping in literals or by Firebot's Events tab "test" button.
+- Timer: a copy with `interval` 10, `requiredChatLines` 0 and `onlyWhenLive`
+  false should alternate the two messages in the log.
+
+Posting to Twitch chat needs Firebot signed in to Twitch. Nothing in this
+folder posts anything by itself while the channel is offline.
