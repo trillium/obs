@@ -80,23 +80,47 @@ end
 
 -- Display the captured source shows: the one matching a display capture's
 -- display_uuid, else the main display.
-local function display_for_source(source)
-  local wanted
-  if source ~= nil and obs.obs_source_get_id(source) == "display_capture" then
+-- A nested scene (Screen Pixel Pipe) shows the display capture inside it, so
+-- its display is that capture's.
+local function display_uuid_of(source)
+  if source == nil then return nil end
+  local kind = obs.obs_source_get_id(source)
+  if kind == "display_capture" then
     local settings = obs.obs_source_get_settings(source)
-    wanted = obs.obs_data_get_string(settings, "display_uuid")
+    local uuid = obs.obs_data_get_string(settings, "display_uuid")
     obs.obs_data_release(settings)
+    return uuid
+  elseif kind == "scene" then
+    local found
+    local list = obs.obs_scene_enum_items(obs.obs_scene_from_source(source))
+    for _, item in ipairs(list or {}) do
+      local inner = obs.obs_sceneitem_get_source(item)
+      if obs.obs_source_get_id(inner) == "display_capture" then
+        found = display_uuid_of(inner)
+        break
+      end
+    end
+    obs.sceneitem_list_release(list)
+    return found
   end
+end
+
+local function display_for_source(source)
+  local wanted = display_uuid_of(source)
   if wanted ~= nil and wanted ~= "" then
     local ids = ffi.new("uint32_t[16]")
     local count = ffi.new("uint32_t[1]")
     if CG.CGGetActiveDisplayList(16, ids, count) == 0 then
       for i = 0, count[0] - 1 do
         local s = display_uuid_string(ids[i])
-        if s ~= nil and s:upper() == wanted:upper() then return ids[i] end
+        if s ~= nil and s:upper() == wanted:upper() then
+          obs.script_log(obs.LOG_INFO, "zoom: following display " .. s)
+          return ids[i]
+        end
       end
     end
   end
+  obs.script_log(obs.LOG_INFO, "zoom: following the main display")
   return CG.CGMainDisplayID()
 end
 
@@ -196,7 +220,7 @@ local function capture_items()
   if not name_set(cfg.scenes)[obs.obs_source_get_name(scene_source)] then
     obs.obs_source_release(scene_source)
     obs.script_log(obs.LOG_INFO, "zoom: scene is not in the scene list, not zooming")
-    return
+    return false
   end
   local scene = obs.obs_scene_from_source(scene_source)
   local names = name_set(cfg.sources)
@@ -231,6 +255,7 @@ local function capture_items()
   end
   obs.sceneitem_list_release(list)
   obs.obs_source_release(scene_source)
+  return true
 end
 
 local function apply(t_progress)
@@ -299,9 +324,12 @@ end
 
 local function set_zoom(on)
   if on then
-    if #state.items == 0 then capture_items() end
+    local in_list = true
+    if #state.items == 0 then in_list = capture_items() end
     if #state.items == 0 then
-      obs.script_log(obs.LOG_INFO, "zoom: no screen capture from the source list in this scene")
+      if in_list then
+        obs.script_log(obs.LOG_INFO, "zoom: no screen capture from the source list in this scene")
+      end
       return
     end
     local u, v = cursor_fraction(state.items[1].display)
