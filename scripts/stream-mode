@@ -9,7 +9,7 @@
 #
 # The real service list is private and lives only on the machine that runs this:
 #   ~/.config/obs-stream-mode/services.tsv   (label <TAB> group <TAB> action)
-# Actions: keep, pause, freeze, crew, leave. See services.example.tsv.
+# Actions: keep, pause, freeze, crew, leave. See stream-mode.services.example.tsv.
 #
 # Saved state: ~/.local/state/obs-stream-mode/paused.txt (present = mode on)
 #              ~/.local/state/obs-stream-mode/readings.jsonl
@@ -19,7 +19,8 @@
 #   STREAM_MODE_CREW_LABEL        launchd label of the crew work place
 #   STREAM_MODE_TASK_PATTERN      ERE matching a running crew task's process
 #   STREAM_MODE_MONITOR_HISTORY   system-monitor per-second history (JSON lines)
-#   STREAM_MODE_CORE_ORDER        e-first (default) or p-first, for history rows
+#   STREAM_MODE_WINDOW_SECS       reading window in seconds (tests only)
+#   STREAM_MODE_BOOTOUT_WAIT      seconds to wait for a label to clear (default 30)
 
 set -euo pipefail
 
@@ -28,9 +29,9 @@ CONFIG="${STREAM_MODE_CONFIG:-$HOME/.config/obs-stream-mode/services.tsv}"
 LAUNCHCTL="${STREAM_MODE_LAUNCHCTL:-launchctl}"
 CREW_LABEL="${STREAM_MODE_CREW_LABEL:-com.getinfinitary.infinitary.work}"
 TASK_PATTERN="${STREAM_MODE_TASK_PATTERN:-(^|/)(claude|codex)( |$)}"
-MONITOR_HISTORY="${STREAM_MODE_MONITOR_HISTORY:-$HOME/.local/state/system-monitor/history.jsonl}"
-CORE_ORDER="${STREAM_MODE_CORE_ORDER:-e-first}"
+MONITOR_HISTORY="${STREAM_MODE_MONITOR_HISTORY:-$HOME/code/system-monitor/data/history.jsonl}"
 WEAK_DBM=-67
+BOOTOUT_WAIT="${STREAM_MODE_BOOTOUT_WAIT:-30}"
 
 PAUSED="$STATE_DIR/paused.txt"
 READINGS="$STATE_DIR/readings.jsonl"
@@ -83,6 +84,20 @@ descendants() { # pid -> all descendant pids, children before grandchildren
   done
 }
 
+# inside_crew_place: this script is running under the crew place's own process
+# tree, so booting the place out would kill the script after the first step.
+inside_crew_place() {
+  local pid p
+  pid=$(service_pid "$CREW_LABEL")
+  [[ -n "$pid" ]] || return 1
+  p=$$
+  while [[ -n "$p" && "$p" -gt 1 ]]; do
+    [[ "$p" == "$pid" ]] && return 0
+    p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ') || break
+  done
+  return 1
+}
+
 crew_task_running() {
   local pid p cmd
   pid=$(service_pid "$CREW_LABEL")
@@ -101,15 +116,15 @@ crew_task_running() {
 
 network_line() {
   local with_net="$1" iface kind sp signal noise mcs line
-  iface=$(route -n get default 2>/dev/null | awk '/interface:/ {print $2}')
+  iface=$(route -n get default 2>/dev/null | awk '/interface:/ {print $2}' || true)
   if [[ -z "$iface" ]]; then
     echo "network: no default route"
     return
   fi
   kind=$(networksetup -listallhardwareports 2>/dev/null |
-    awk -v d="$iface" '/^Hardware Port:/ {p=$0; sub(/^Hardware Port: /,"",p)} $1=="Device:" && $2==d {print p}')
+    awk -v d="$iface" '/^Hardware Port:/ {p=$0; sub(/^Hardware Port: /,"",p)} $1=="Device:" && $2==d {print p}' || true)
   if [[ "$kind" == "Wi-Fi" ]]; then
-    sp=$(system_profiler SPAirPortDataType 2>/dev/null | awk '/Current Network Information:/ {f=1} f')
+    sp=$(system_profiler SPAirPortDataType 2>/dev/null | awk '/Current Network Information:/ {f=1} f' || true)
     signal=$(echo "$sp" | sed -n 's/.*Signal \/ Noise: \(-[0-9]*\) dBm \/ \(-[0-9]*\) dBm.*/\1/p' | head -1)
     noise=$(echo "$sp" | sed -n 's/.*Signal \/ Noise: \(-[0-9]*\) dBm \/ \(-[0-9]*\) dBm.*/\2/p' | head -1)
     mcs=$(echo "$sp" | sed -n 's/.*MCS Index: \([0-9]*\).*/\1/p' | head -1)
@@ -122,7 +137,8 @@ network_line() {
   fi
   if [[ "$with_net" == 1 ]]; then
     local up
-    up=$(networkQuality -u -M 15 2>&1 | sed -n 's/.*Uplink capacity: *//p' | head -1)
+    # -d skips the download test, leaving upload; -u would skip upload.
+    up=$(networkQuality -d -M 15 2>&1 | sed -n 's/.*Uplink capacity: *//p' | head -1 || true)
     line="$line; upload ${up:-test failed}"
   fi
   echo "$line"
@@ -147,6 +163,12 @@ stop_service() { # label kind(svc|crew)
   fi
   record "$kind$TAB$label$TAB$plist"
   "$LAUNCHCTL" bootout "$DOMAIN/$label" 2>/dev/null || true
+  # bootout can answer before the job's run has gone; wait for the label to clear.
+  local waited=0
+  while is_loaded "$label" && [[ $waited -lt "$BOOTOUT_WAIT" ]]; do
+    sleep 1
+    waited=$((waited + 1))
+  done
   if is_loaded "$label"; then
     echo "  WARN $label still loaded after bootout" >&2
     return 1
@@ -169,8 +191,10 @@ freeze_matches() { # ERE pattern for pgrep -f
     if [[ "$state" == T* ]]; then
       continue
     fi
-    lstart=$(ps -o lstart= -p "$p" | sed 's/^ *//')
-    cmd=$(ps -o command= -p "$p" | cut -c1-60)
+    # The process can exit between the state read and here; ps then exits 1.
+    lstart=$(ps -o lstart= -p "$p" 2>/dev/null | sed 's/^ *//') || continue
+    cmd=$(ps -o command= -p "$p" 2>/dev/null | cut -c1-60) || continue
+    [[ -n "$lstart" ]] || continue
     record "proc$TAB$p$TAB$lstart$TAB$cmd"
     kill -STOP "$p" 2>/dev/null && echo "  froze pid $p: $cmd"
   done
@@ -187,6 +211,12 @@ on() {
   done
   require_config
   mkdir -p "$STATE_DIR"
+
+  if inside_crew_place; then
+    echo "Refusing: this shell runs inside the crew work place ($CREW_LABEL), so stopping it would end this command." >&2
+    echo "Run stream-mode from a normal terminal or over SSH." >&2
+    return 1
+  fi
 
   local busy
   if busy=$(crew_task_running); then
@@ -349,56 +379,52 @@ reading() {
   [[ "$minutes" =~ ^[0-9]+$ && "$minutes" -ge 1 ]] || usage
   mkdir -p "$STATE_DIR"
 
-  local secs=$((minutes * 60)) ncpu nP nE mode source now
+  local secs="${STREAM_MODE_WINDOW_SECS:-$((minutes * 60))}" ncpu nP nE mode
   ncpu=$(sysctl_n hw.logicalcpu)
   nP=$(sysctl_n hw.perflevel0.logicalcpu)
   nE=$(sysctl_n hw.perflevel1.logicalcpu)
   [[ -f "$PAUSED" ]] && mode=on || mode=off
-  now=$(date +%s)
 
-  local busy="" pbusy=null ebusy=null top_json="[]" starts
-  local topout
-
-  # Process starts a second: how far the PID counter moves while we watch.
+  # One forward window for every figure, so the mode tag describes the load.
+  # `top -l 2` discards its first sample (its %CPU is invalid) and reports the
+  # second, taken after the interval; the PID counter is read on either side.
   pid_now() { sh -c 'echo $$'; }
+  local p1 p2 t1 t2 topout starts busy
+  p1=$(pid_now); t1=$(date +%s)
+  topout=$(top -l 2 -s "$secs" -n 8 -o cpu -stats pid,command,cpu 2>/dev/null || true)
+  p2=$(pid_now); t2=$(date +%s)
+  starts=$(awk -v a="$p1" -v b="$p2" -v dt=$((t2 - t1)) 'BEGIN { d=b-a; if (d<0) d+=99999; printf "%.0f", d/dt }')
+  busy=$(echo "$topout" | awk -v n="$ncpu" '/^CPU usage:/ {l=$0} END { sub(/.*, /,"",l); sub(/% idle.*/,"",l); printf "%.2f", (100-l)/100*n }')
 
-  if [[ -f "$MONITOR_HISTORY" ]] && jq -e . >/dev/null 2>&1 < <(tail -1 "$MONITOR_HISTORY") &&
-     [[ $(jq -s --argjson since $((now - secs)) '[.[] | select(.ts >= $since)] | length' "$MONITOR_HISTORY") -gt 0 ]]; then
-    source="system-monitor history"
-    local stats
-    stats=$(jq -s --argjson since $((now - secs)) --argjson nE "$nE" --arg order "$CORE_ORDER" '
-      [.[] | select(.ts >= $since) | .cores] as $rows
-      | ($rows | length) as $n
-      | ($rows[0] | length) as $c
-      | [range(0; $c) as $i | ([$rows[] | .[$i]] | add / $n)] as $avg
-      | (if $order == "e-first" then {e: $avg[0:$nE], p: $avg[$nE:]} else {p: $avg[0:($c-$nE)], e: $avg[($c-$nE):]} end) as $g
-      | { busy: (($avg | add) / 100),
-          p: (if ($g.p|length) > 0 then ($g.p | add / length) else null end),
-          e: (if ($g.e|length) > 0 then ($g.e | add / length) else null end) }' "$MONITOR_HISTORY")
-    busy=$(jq -r '.busy' <<<"$stats")
-    pbusy=$(jq -c '.p' <<<"$stats")
-    ebusy=$(jq -c '.e' <<<"$stats")
-    local p1 p2 t1 t2
-    p1=$(pid_now); t1=$(date +%s); sleep 5; p2=$(pid_now); t2=$(date +%s)
-    starts=$(awk -v a="$p1" -v b="$p2" -v dt=$((t2 - t1)) 'BEGIN { d=b-a; if (d<0) d+=99999; printf "%.0f", d/dt }')
-    topout=$(top -l 1 -n 8 -o cpu -stats pid,command,cpu 2>/dev/null)
-  else
-    source="top sample (${minutes} min)"
-    local p1 p2 t1 t2
-    p1=$(pid_now); t1=$(date +%s)
-    topout=$(top -l 2 -s "$secs" -n 8 -o cpu -stats pid,command,cpu 2>/dev/null)
-    p2=$(pid_now); t2=$(date +%s)
-    starts=$(awk -v a="$p1" -v b="$p2" -v dt=$((t2 - t1)) 'BEGIN { d=b-a; if (d<0) d+=99999; printf "%.0f", d/dt }')
-    # top gives total idle only; the P/E split needs the monitor history.
-    busy=$(echo "$topout" | awk -v n="$ncpu" '/^CPU usage:/ {l=$0} END { sub(/.*, /,"",l); sub(/% idle.*/,"",l); printf "%.2f", (100-l)/100*n }')
+  # system-monitor writes one row a second: {"epoch": N, "cpu": {"per_core": [..]}},
+  # cores in kernel order, which lists the E-cores first on Apple silicon.
+  # Only the file's tail is read; it grows to 50 MB.
+  local source="top sample (${minutes} min)" pbusy=null ebusy=null stats
+  if [[ -f "$MONITOR_HISTORY" ]]; then
+    stats=$(tail -n $((secs + 60)) "$MONITOR_HISTORY" | jq -sc --argjson since "$t1" --argjson nE "$nE" '
+      [.[] | select(.epoch >= $since) | .cpu.per_core] as $rows
+      | if ($rows | length) == 0 then null else
+        ($rows | length) as $n
+        | [range(0; ($rows[0] | length)) as $i | ([$rows[] | .[$i]] | add / $n)] as $avg
+        | { busy: (($avg | add) / 100),
+            e: ($avg[0:$nE] | add / length),
+            p: ($avg[$nE:] | add / length) } end' 2>/dev/null || true)
+    if [[ -n "$stats" && "$stats" != null ]]; then
+      source="system-monitor history (${minutes} min)"
+      busy=$(jq -r '.busy' <<<"$stats")
+      pbusy=$(jq -c '.p' <<<"$stats")
+      ebusy=$(jq -c '.e' <<<"$stats")
+    fi
   fi
 
   # Last sample's process table: "PID COMMAND %CPU" header, then rows.
+  local top_json
   top_json=$(echo "$topout" | awk '/^PID/ {t=1; n=0; delete r; next} t && NF>=3 { r[n++]=$0 } END { for (i=0;i<n;i++) print r[i] }' |
     awk '{ cpu=$NF; pid=$1; $1=""; $NF=""; sub(/^ +/,""); sub(/ +$/,""); printf "%s\t%s\t%s\n", pid, $0, cpu }' |
     jq -Rsc 'split("\n") | map(select(length>0) | split("\t") | {pid: (.[0]|tonumber), cmd: .[1], cpu: (.[2]|tonumber)})')
+  [[ -n "$top_json" ]] || top_json="[]"
 
-  local split="P/E split unavailable (needs system-monitor history)"
+  local split="P/E split unavailable (no system-monitor history for this window)"
   [[ "$pbusy" != null && "$ebusy" != null ]] && split=$(printf 'P-cores %.0f%% busy (%s), E-cores %.0f%% busy (%s)' "$pbusy" "$nP" "$ebusy" "$nE")
   echo "mode: $mode   source: $source"
   printf 'average busy cores: %s of %s\n' "$busy" "$ncpu"
