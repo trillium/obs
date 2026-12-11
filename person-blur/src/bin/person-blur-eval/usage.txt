@@ -1,0 +1,17 @@
+person-blur-eval --clip clip.mov --out results/ [options]
+
+  --clip FILE          raw clip: empty room, then the rower still, then rowing
+  --out DIR            where the CSVs, summary and contact sheets go (outside the git repo)
+  --phases FILE        phases JSON (default: CLIP.phases.json next to the clip)
+  --empty-secs S --still-secs S
+                       use these segment lengths when there is no phases file
+  --sweep FILE         the settings sweep (default: eval/sweep.toml)
+  --model FILE         ONNX model (default: assets/selfie_segmentation_landscape.onnx)
+  --eval-width N       scoring grid width in pixels (default 384)
+  --worst N            frames on each contact sheet (default 12)
+  --csv-top N          per-frame CSVs for the deployed variant, the best, and the top N
+  --lag-frames N       frames a "previous frame" mask trails by, instead of the measured model time
+  --max-seconds S      only use the first S seconds of the clip
+  --gt-threshold X     difference from the empty room that counts as person, 0..1 (default 0.08)
+  --gt-close N         closing radius that joins a split person, in grid pixels (default 5)
+  --gt-band N          half-width of the uncertain outline band (default 3)
