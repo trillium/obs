@@ -36,6 +36,8 @@ Every lever of the crate is a setting, with the crate's default:
 
 | Setting | Default |
 | --- | --- |
+| Background | Blur (or Solid colour) |
+| Background colour (Solid only) | Black |
 | Mask size (long side) | 256 |
 | Run the model every Nth frame | 1 |
 | Mask smoothing (weight of the newest mask) | 0.6 |
@@ -49,6 +51,16 @@ Every lever of the crate is a setting, with the crate's default:
 
 The crate's `backend` lever has no setting: the blur always runs on OBS's renderer.
 
+**Background** *Blur* is the filter as it always was. *Solid colour* draws the person over a flat
+colour (black by default) and skips the blur passes: only what the mask calls the person shows, so
+the room never does. It uses the same mask smoothing and edge softening. Set it over obs-websocket
+with `SetSourceFilterSettings` on `person_blur_filter`: `{"background_mode": 1, "background_color":
+4278190080}`; the colour is OBS's ABGR integer (`4278190080` is opaque black).
+
+For a subject moving across the frame, keep *Mask timing* on *Same frame* (the mask then belongs to
+the frame it is drawn on); *Previous frame* trails the person by a frame or more, which in solid mode
+shows as a sliver of room or a clipped edge on the leading side.
+
 **Mask timing** chooses when the model sees a frame. *Same frame* (default) runs it on OBS's
 render thread, so the mask belongs to the frame it is drawn on. *Previous frame* runs it on a
 worker thread and draws each frame with the newest finished mask, so the model's time leaves
@@ -58,6 +70,7 @@ the render thread at the cost of a mask that trails by a frame or more.
 
 ```sh
 obs-person-blur/scripts/check.sh stills /path/to/OBS.app   # plugin vs the crate's CPU backend
+obs-person-blur/scripts/check.sh solid  /path/to/OBS.app   # solid background: no room outside the mask, person untouched, speaker shifted sideways
 obs-person-blur/scripts/check.sh bench  /path/to/OBS.app   # OBS render time, 1080p clip
 obs-person-blur/scripts/check.sh live   /path/to/OBS.app   # moving source, settings changed mid-run, source drawn twice, filter removed
 ```
