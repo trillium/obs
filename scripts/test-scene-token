@@ -1,0 +1,91 @@
+#!/bin/bash
+# check evals its condition later, so conditions are single-quoted on purpose.
+# shellcheck disable=SC2016,SC2034
+# Behavior test for scene-token in throwaway clones.
+# Intent: this public repository must not carry the StreamElements overlay
+# token, while OBS, which reads scenes/ straight from the clone, keeps the
+# working overlay URL. The fixture is this repository's own scenes/Untitled.json
+# with stand-in tokens of the real shape (48 letters, digits and underscores),
+# low in entropy so secret scanners do not take them for credentials.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-scene-token test}" GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-test@example.invalid}"
+export GIT_COMMITTER_NAME="${GIT_COMMITTER_NAME:-$GIT_AUTHOR_NAME}" GIT_COMMITTER_EMAIL="${GIT_COMMITTER_EMAIL:-$GIT_AUTHOR_EMAIL}"
+
+PLACEHOLDER=STREAMELEMENTS_OVERLAY_TOKEN
+TOKEN1=FAKE_overlay_token_one_xxxxxxxxxxxxxxxxxxxxxxxxx
+# A rotated token keeps the 48-character length; git status reports a size
+# change as modified without running the filter, which git add then settles.
+TOKEN2=FAKE_overlay_token_two_yyyyyyyyyyyyyyyyyyyyyyyyy
+FIXTURE="$HERE/scenes/Untitled.json"
+
+fail=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+
+grep -q "$PLACEHOLDER" "$FIXTURE" || { echo "FAIL fixture: $FIXTURE has no $PLACEHOLDER"; exit 1; }
+
+newclone() {
+  git init -q -b main "$1"
+  mkdir -p "$1/scripts" "$1/scenes"
+  cp "$HERE/scripts/scene-token" "$1/scripts/"
+  cp "$HERE/.gitattributes" "$1/"
+  sed "s/$PLACEHOLDER/$TOKEN1/" "$FIXTURE" > "$1/scenes/Untitled.json"
+}
+
+# A clone where OBS saves into scenes/, with the filter installed.
+R="$T/obs"; newclone "$R"; cd "$R" || exit 1
+out=$(scripts/scene-token install)
+check "install remembers the token in the working scene file" '[[ "$out" == *"remembered the overlay token from scenes/Untitled.json"* ]]'
+git add -A && git commit -q -m scenes
+check "the committed scene file holds no token" '! grep -q "$TOKEN1" <(git show HEAD:scenes/Untitled.json)'
+check "the committed scene file is the original with only the token replaced" 'cmp -s <(git show HEAD:scenes/Untitled.json) "$FIXTURE"'
+check "the working file OBS reads keeps the token" 'grep -q "$TOKEN1" scenes/Untitled.json'
+check "git status shows no change after the commit" '[[ -z "$(git status --porcelain)" ]]'
+check "check passes on the filtered clone" 'scripts/scene-token check >/dev/null'
+
+rm scenes/Untitled.json && git checkout -q -- scenes/Untitled.json
+check "a checkout gives OBS the working URL back" 'grep -q "$TOKEN1" scenes/Untitled.json'
+
+# After a rotation: OBS saves the new URL; git still stores none, and the next
+# checkout hands back the new token, not the old one.
+perl -pi -e "s/$TOKEN1/$TOKEN2/" scenes/Untitled.json
+check "git status sees nothing to commit after a rotation" '[[ -z "$(git status --porcelain)" ]]'
+git add -A
+check "the index holds no token after a rotation" '! grep -q -e "$TOKEN1" -e "$TOKEN2" <(git show :scenes/Untitled.json)'
+rm scenes/Untitled.json && git checkout -q -- scenes/Untitled.json
+check "a checkout after a rotation gives the new token" 'grep -q "$TOKEN2" scenes/Untitled.json && ! grep -q "$TOKEN1" scenes/Untitled.json'
+
+# A clone whose history predates the filter, as on main: moving to an older
+# commit and back succeeds, and OBS still finds the token afterwards.
+O="$T/history"; newclone "$O"; cd "$O" || exit 1
+mv scripts/scene-token .gitattributes "$T/" && git add -A && git commit -q -m before
+mv "$T/scene-token" scripts/ && mv "$T/.gitattributes" . && scripts/scene-token install >/dev/null
+git add -A && git commit -q -m filter
+check "checking out a commit from before the filter succeeds" 'git checkout -q HEAD~1 2>/dev/null'
+check "returning to the filtered commit succeeds" 'git checkout -q - 2>/dev/null'
+check "the working file keeps the token after the round trip" 'grep -q "$TOKEN1" scenes/Untitled.json'
+check "git status shows no change after the round trip" '[[ -z "$(git status --porcelain)" ]]'
+
+# A clone with a stale collection from before a rotation: install remembers the
+# token of the collection OBS saved last.
+S="$T/stale"; newclone "$S"; cd "$S" || exit 1
+sed "s/$PLACEHOLDER/$TOKEN2/" "$FIXTURE" > "scenes/Live Stream.json"
+touch -t 202601010000 scenes/Untitled.json
+out=$(scripts/scene-token install)
+check "install remembers the newest collection's token" '[[ "$out" == *"from scenes/Live Stream.json"* ]]'
+
+# A clone that never ran install stores the token, and check catches it.
+U="$T/unfiltered"; newclone "$U"; cd "$U" || exit 1
+git add -A
+out=$(scripts/scene-token check); rc=$?
+check "check fails when a staged file holds a token" '[[ $rc -eq 1 ]]'
+check "check names the file" '[[ "$out" == *"scenes/Untitled.json"* ]]'
+check "check prints no token" '[[ "$out" != *"$TOKEN1"* ]]'
+
+cd "$HERE" || exit 1
+check "this repository's tracked files hold no token" 'scripts/scene-token check >/dev/null'
+
+exit $fail
