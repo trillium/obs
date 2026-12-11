@@ -1,0 +1,2 @@
+# The StreamElements overlay token stays out of git; see scripts/scene-token.
+scenes/*.json filter=streamelements-token

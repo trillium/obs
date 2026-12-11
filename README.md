@@ -33,6 +33,13 @@ Setup files and an importer for Firebot's follow/raid alerts, `!socials`, `!comm
 
 A Lua script that toggles a 2x zoom on the screen capture, following the cursor inside the 1440x810 screen box, plus the Move transition setup. Named hotkey `obs_zoom_to_cursor.toggle` (Control+Option+Z); Talon can trigger it with obs-websocket `TriggerHotkeyByName`. See [scripts/obs-zoom/README.md](scripts/obs-zoom/README.md).
 
+### `scene-token` — Keep the StreamElements Token out of Git
+
+A git filter that stores the StreamElements overlay URL in `scenes/*.json`
+with its token replaced, while OBS keeps reading the real one. Run
+`scripts/scene-token install` once in every clone where OBS saves into
+`scenes/`. See [scenes/README.md](scenes/README.md#streamelements-overlay-token).
+
 ### `imessage` — Toggle iMessage for Streaming
 
 Disables iMessage on this Mac by unregistering the `imagent` daemon via `launchctl`. Messages continue to arrive on other devices normally and will sync back when re-enabled.
