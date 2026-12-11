@@ -22,6 +22,10 @@ name = "person-blur-bench"
 path = "src/bin/person-blur-bench.rs"
 required-features = ["wgpu-backend"]
 
+[[bin]]
+name = "person-blur-eval"
+path = "src/bin/person-blur-eval/main.rs"
+
 [[test]]
 name = "backend_parity"
 required-features = ["wgpu-backend"]

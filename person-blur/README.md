@@ -63,6 +63,12 @@ other program on the machine, so the harness idles for `--idle-seconds` (default
 run and reports the difference. It runs at user-interactive QoS, the class Apple gives to work
 that refreshes what the user sees.
 
+## Scoring the plugin on your own footage
+
+`person-blur-eval` replays a raw recording through the plugin's mask pipeline under many settings
+and scores leakage, misses, flicker and lag against an empty-room reference. `eval/capture.py`
+records the clip over obs-websocket. See [eval/README.md](./eval/README.md).
+
 ## Library
 
 ```rust

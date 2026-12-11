@@ -1,0 +1,20 @@
+# Settings sweep for person-blur-eval: the five levers of the Person Blur filter that decide
+# how well it cuts the rower out, with the OBS setting each one is.
+#
+# `deployed` is what OBS runs today (the filter's defaults, plus "Mask timing = Previous frame"
+# as set on the Webcam source); it is always evaluated first, so every table has the baseline.
+# `grid` is every combination of the lists below.
+
+[deployed]
+long_side = 256        # "Mask size (long side)"
+every_n_frames = 1     # "Run the model every Nth frame"
+temporal_alpha = 0.6   # "Mask smoothing" (weight of the newest mask; 1.0 = off)
+timing = "previous"    # "Mask timing": "same" = Same frame, "previous" = Previous frame
+edge_radius = 2        # "Soften the person's edge" radius in mask pixels; 0 = off
+
+[grid]
+long_side = [128, 192, 256, 320]
+every_n_frames = [1, 2, 3]
+temporal_alpha = [0.35, 0.5, 0.6, 0.8, 1.0]
+timing = ["same", "previous"]
+edge_radius = [0, 1, 2, 3, 4]
