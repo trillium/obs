@@ -15,7 +15,11 @@ mkdir -p "$dest"
 cd "$dest"
 
 check() {
-  got=$(shasum -a 256 "$1" | cut -d' ' -f1)
+  if command -v shasum >/dev/null 2>&1; then
+    got=$(shasum -a 256 "$1" | cut -d' ' -f1)
+  else
+    got=$(sha256sum "$1" | cut -d' ' -f1)
+  fi
   if [ "$got" != "$2" ]; then
     echo "checksum mismatch for $1: got $got, want $2" >&2
     exit 1
