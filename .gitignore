@@ -19,3 +19,7 @@ scenes/macbook-pro-scenes.json
 
 # TS build artifacts
 *.tsbuildinfo
+
+# AI Added: Linux build output
+obs-person-blur/build-linux/
+obs-person-blur/dist-linux/

@@ -30,6 +30,20 @@ Copy `dist/person-blur.plugin` to `~/Library/Application Support/obs-studio/plug
 OBS, then add the filter **Person Blur** to a video source (Filters, Effect Filters). Apple
 silicon only; OBS must use macOS 12 or later.
 
+## Linux
+
+Linux builds a `.so` module against the installed OBS (checked on OBS 32.2.2, Arch) with
+`scripts/build-linux.sh`. It needs cargo, cmake, a C compiler, pkg-config, curl and the OBS
+development headers. The macOS path above is unchanged.
+
+```sh
+sh obs-person-blur/scripts/build-linux.sh            # builds dist-linux/person-blur/
+sh obs-person-blur/scripts/build-linux.sh --install  # also copies it to ~/.config/obs-studio/plugins/person-blur
+```
+
+Restart OBS after installing; the filter appears as "Person Blur" under a source's Effect Filters.
+The install step refuses while OBS is streaming or recording.
+
 ## Settings
 
 Every lever of the crate is a setting, with the crate's default:
