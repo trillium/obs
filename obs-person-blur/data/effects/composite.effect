@@ -11,6 +11,9 @@ uniform int softening;
 // 0 off, 1 overlay, 2 mask.
 uniform int debug_view;
 uniform float epsilon;
+// 0 blur the background, 1 replace it with bg_color.
+uniform int bg_mode;
+uniform float3 bg_color;
 
 sampler_state linear_clamp {
 	Filter = Linear;
@@ -39,8 +42,11 @@ float4 PSComposite(VertData v_in) : TARGET
 	if (debug_view == 2) {
 		return float4(mm.r, mm.r, mm.r, 1.0);
 	}
-	float4 acc = blur_tex.SampleLevel(linear_clamp, uv, 0.0);
-	float3 blurred = (acc.rgb + epsilon * sharp.rgb) / (acc.a + epsilon);
+	float3 blurred = bg_color;
+	if (bg_mode == 0) {
+		float4 acc = blur_tex.SampleLevel(linear_clamp, uv, 0.0);
+		blurred = (acc.rgb + epsilon * sharp.rgb) / (acc.a + epsilon);
+	}
 	float w = mm.r;
 	if (softening != 0) {
 		w = mm.r * mm.g;
@@ -49,7 +55,8 @@ float4 PSComposite(VertData v_in) : TARGET
 	if (debug_view == 1) {
 		result = lerp(result, tint.rgb, tint.a * mm.r);
 	}
-	return float4(clamp(result, 0.0, 1.0), sharp.a);
+	float alpha = (bg_mode == 1) ? 1.0 : sharp.a;
+	return float4(clamp(result, 0.0, 1.0), alpha);
 }
 
 technique Draw

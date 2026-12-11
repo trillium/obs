@@ -13,6 +13,7 @@
 #include <obs-module.h>
 #include <graphics/graphics.h>
 #include <graphics/vec2.h>
+#include <graphics/vec3.h>
 #include <graphics/vec4.h>
 
 #include "person_blur.h"
@@ -20,6 +21,8 @@
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("person-blur", "en-US")
 
+#define S_BACKGROUND "background_mode"
+#define S_BG_COLOR "background_color"
 #define S_TIMING "mask_timing"
 #define S_DEBUG "debug_view"
 #define S_LONG_SIDE "long_side"
@@ -33,6 +36,7 @@ OBS_MODULE_USE_DEFAULT_LOCALE("person-blur", "en-US")
 #define S_SOFTENING "edge_softening"
 #define S_EDGE_RADIUS "edge_radius"
 
+enum { BG_BLUR, BG_SOLID };
 enum { TIMING_SAME_FRAME, TIMING_PREVIOUS_FRAME };
 enum { DEBUG_OFF, DEBUG_OVERLAY, DEBUG_MASK };
 enum { KERNEL_BOX, KERNEL_GAUSSIAN };
@@ -46,6 +50,8 @@ struct filter {
 	obs_source_t *context;
 
 	/* Settings: libobs runs update and render on the graphics thread, so no lock is needed. */
+	int background;
+	float bg_rgb[3];
 	int timing, debug, scale, kernel, radius, passes, edge_softening, long_side;
 	float person_step;
 
@@ -89,6 +95,8 @@ static const char *filter_name(void *unused)
 static void set_defaults(obs_data_t *s)
 {
 	pb_config d = pb_default_config();
+	obs_data_set_default_int(s, S_BACKGROUND, BG_BLUR);
+	obs_data_set_default_int(s, S_BG_COLOR, 0xFF000000); /* opaque black, OBS colours are ABGR */
 	obs_data_set_default_int(s, S_TIMING, TIMING_SAME_FRAME);
 	obs_data_set_default_int(s, S_DEBUG, DEBUG_OFF);
 	obs_data_set_default_int(s, S_LONG_SIDE, d.long_side);
@@ -115,6 +123,12 @@ static obs_properties_t *get_properties(void *data)
 							    OBS_TEXT_INFO);
 		obs_property_text_set_info_type(w, OBS_TEXT_INFO_WARNING);
 	}
+
+	l = obs_properties_add_list(p, S_BACKGROUND, obs_module_text("PersonBlur.Background"), OBS_COMBO_TYPE_LIST,
+				    OBS_COMBO_FORMAT_INT);
+	obs_property_list_add_int(l, obs_module_text("PersonBlur.Background.Blur"), BG_BLUR);
+	obs_property_list_add_int(l, obs_module_text("PersonBlur.Background.Solid"), BG_SOLID);
+	obs_properties_add_color(p, S_BG_COLOR, obs_module_text("PersonBlur.BackgroundColor"));
 
 	l = obs_properties_add_list(p, S_TIMING, obs_module_text("PersonBlur.MaskTiming"), OBS_COMBO_TYPE_LIST,
 				    OBS_COMBO_FORMAT_INT);
@@ -213,6 +227,10 @@ static void filter_update(void *data, obs_data_t *s)
 	struct filter *f = data;
 	pb_config cfg = read_pb_config(s);
 
+	f->background = obs_data_get_int(s, S_BACKGROUND) == BG_SOLID ? BG_SOLID : BG_BLUR;
+	uint32_t rgb = (uint32_t)obs_data_get_int(s, S_BG_COLOR);
+	for (int i = 0; i < 3; i++)
+		f->bg_rgb[i] = (float)((rgb >> (8 * i)) & 0xFF) / 255.0f;
 	f->timing = (int)obs_data_get_int(s, S_TIMING);
 	f->debug = (int)obs_data_get_int(s, S_DEBUG);
 	f->scale = (int)obs_data_get_int(s, S_SCALE);
@@ -493,6 +511,24 @@ static gs_texture_t *blur_pass(struct filter *f, const struct blur_params *bp, c
 	return draw_pass(rt, fx, tech, bw, bh);
 }
 
+/* Horizontal pass from the frame, then vertical, then the extra pairs, as cpu.rs. */
+static gs_texture_t *blur_background(struct filter *f, gs_texture_t *frame, uint32_t w, uint32_t h)
+{
+	int scale = f->scale, passes = f->passes, radius = f->radius;
+	uint32_t bw = (w + scale - 1) / scale, bh = (h + scale - 1) / scale;
+	float weight_mul, exp_scale;
+	blur_weights(f->kernel, radius, &weight_mul, &exp_scale);
+	struct blur_params bp = {f->mask_tex, 1.0f / (float)bw, 1.0f / (float)bh, radius, f->person_step, weight_mul, exp_scale};
+
+	gs_texture_t *a = blur_pass(f, &bp, "First", frame, 1.0f, 0.0f, f->blur_a, bw, bh);
+	gs_texture_t *b = a ? blur_pass(f, &bp, "Accum", a, 0.0f, 1.0f, f->blur_b, bw, bh) : NULL;
+	for (int i = 1; b && i < passes; i++) {
+		a = blur_pass(f, &bp, "Accum", b, 1.0f, 0.0f, f->blur_a, bw, bh);
+		b = a ? blur_pass(f, &bp, "Accum", a, 0.0f, 1.0f, f->blur_b, bw, bh) : NULL;
+	}
+	return b;
+}
+
 static void filter_render(void *data, gs_effect_t *unused)
 {
 	UNUSED_PARAMETER(unused);
@@ -505,9 +541,8 @@ static void filter_render(void *data, gs_effect_t *unused)
 		return;
 	}
 
-	int timing = f->timing, debug = f->debug, scale = f->scale, kernel = f->kernel, radius = f->radius;
-	int passes = f->passes, softening = f->edge_softening, long_side = f->long_side;
-	float person_step = f->person_step;
+	int timing = f->timing, debug = f->debug, softening = f->edge_softening, long_side = f->long_side;
+	int background = f->background;
 
 	if (!f->pb) {
 		obs_source_skip_video_filter(f->context);
@@ -547,23 +582,12 @@ static void filter_render(void *data, gs_effect_t *unused)
 	}
 
 	if (frame && have_mask && !repeat) {
-		uint32_t bw = (w + scale - 1) / scale, bh = (h + scale - 1) / scale;
-		float weight_mul, exp_scale;
-		blur_weights(kernel, radius, &weight_mul, &exp_scale);
-		struct blur_params bp = {f->mask_tex, 1.0f / (float)bw, 1.0f / (float)bh, radius, person_step, weight_mul, exp_scale};
-
-		/* Horizontal pass from the frame, then vertical, then the extra pairs, as cpu.rs. */
-		gs_texture_t *a = blur_pass(f, &bp, "First", frame, 1.0f, 0.0f, f->blur_a, bw, bh);
-		gs_texture_t *b = a ? blur_pass(f, &bp, "Accum", a, 0.0f, 1.0f, f->blur_b, bw, bh) : NULL;
-		for (int i = 1; b && i < passes; i++) {
-			a = blur_pass(f, &bp, "Accum", b, 1.0f, 0.0f, f->blur_a, bw, bh);
-			b = a ? blur_pass(f, &bp, "Accum", a, 0.0f, 1.0f, f->blur_b, bw, bh) : NULL;
-		}
-		blur_out = b;
-		f->cached_blur = b;
+		/* Solid background: nothing to blur, the composite only reads the frame and the mask. */
+		blur_out = background == BG_SOLID ? frame : blur_background(f, frame, w, h);
+		f->cached_blur = blur_out;
 		f->cached_w = w;
 		f->cached_h = h;
-		f->rendered = b != NULL;
+		f->rendered = blur_out != NULL;
 	}
 
 	gs_blend_state_pop();
@@ -578,6 +602,10 @@ static void filter_render(void *data, gs_effect_t *unused)
 		set_int(fx, "softening", softening);
 		set_int(fx, "debug_view", debug);
 		set_float(fx, "epsilon", RENORM_EPSILON);
+		set_int(fx, "bg_mode", background);
+		struct vec3 bg;
+		vec3_set(&bg, f->bg_rgb[0], f->bg_rgb[1], f->bg_rgb[2]);
+		gs_effect_set_vec3(gs_effect_get_param_by_name(fx, "bg_color"), &bg);
 		while (gs_effect_loop(fx, "Draw"))
 			gs_draw_sprite(NULL, 0, w, h);
 	} else if (frame) {
