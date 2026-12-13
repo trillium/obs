@@ -7,7 +7,7 @@ Run: python3 -I scripts/vertical-clips/test_vertical_clips.py
 """
 import sys
 sys.dont_write_bytecode = True  # a .pyc would embed this checkout's absolute path
-import importlib.machinery, importlib.util, os, shutil, subprocess, tempfile, time, unittest
+import json, importlib.machinery, importlib.util, os, shutil, subprocess, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -133,7 +133,8 @@ class Install(unittest.TestCase):
         self.bin = os.path.join(self.t, self.procname)
         os.symlink("/bin/sleep", self.bin)
         self.env = dict(os.environ, OBS_DIR=self.obs, BACKUP_ROOT=os.path.join(self.t, "bk"),
-                        STREAM_EDIT_LOCK=os.path.join(self.t, "lock"), OBS_PROCESS_NAME=self.procname)
+                        STREAM_EDIT_LOCK=os.path.join(self.t, "lock"), OBS_PROCESS_NAME=self.procname,
+                        CLIPS_DIR=os.path.join(self.t, "clips"))
 
     def tearDown(self):
         shutil.rmtree(self.t)
@@ -178,12 +179,88 @@ class Install(unittest.TestCase):
         put(os.path.join(self.obs, "basic/scenes/Live Stream.json"), "EDITED")
         put(os.path.join(self.obs, "basic/scenes/new.json"), "x")
         r = self.run_cli("rollback", "--backup", bk, "--confirmed-offline")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("revert (edited since the backup): basic/scenes/Live Stream.json", r.stderr)
+        self.assertIn("delete (added since the backup): basic/scenes/new.json", r.stderr)
+        self.assertEqual(get(os.path.join(self.obs, "basic/scenes/Live Stream.json")), "EDITED", "refusal changes nothing")
+        self.assertTrue(os.path.isdir(os.path.join(self.obs, "plugins/vertical-canvas.plugin")))
+        r = self.run_cli("rollback", "--backup", bk, "--confirmed-offline", "--allow-revert")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.obs, "plugins/vertical-canvas.plugin")))
         self.assertEqual(get(os.path.join(self.obs, "basic/scenes/Live Stream.json")), "ORIGINAL")
         self.assertFalse(os.path.exists(os.path.join(self.obs, "basic/scenes/new.json")))
         self.assertTrue(os.path.isdir(os.path.join(self.obs, "plugin_config/obs-browser")), "browser cache kept")
         self.assertTrue(os.path.isfile(os.path.join(self.obs, "logs/x.txt")))
+
+    def test_rollback_with_nothing_edited_needs_no_flag_and_drops_the_canvas_config(self):
+        self.assertEqual(self.run_cli("install", "--plugin", self.plugin, "--confirmed-offline").returncode, 0)
+        bk = os.path.join(self.t, "bk", os.listdir(os.path.join(self.t, "bk"))[0])
+        self.assertEqual(self.run_cli("configure", "--confirmed-offline").returncode, 0)
+        r = self.run_cli("rollback", "--backup", bk, "--confirmed-offline")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.obs, "plugin_config/vertical-canvas")))
+
+    def test_rollback_lists_a_file_removed_since_the_backup(self):
+        self.assertEqual(self.run_cli("install", "--plugin", self.plugin, "--confirmed-offline").returncode, 0)
+        bk = os.path.join(self.t, "bk", os.listdir(os.path.join(self.t, "bk"))[0])
+        os.remove(os.path.join(self.obs, "basic/scenes/Live Stream.json"))
+        r = self.run_cli("rollback", "--backup", bk, "--confirmed-offline")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("restore (removed since the backup): basic/scenes/Live Stream.json", r.stderr)
+
+    def config_path(self):
+        return os.path.join(self.obs, "plugin_config/vertical-canvas/config.json")
+
+    def test_configure_writes_the_canvas_and_verify_passes(self):
+        os.makedirs(os.path.dirname(self.config_path()))
+        # An existing canvas that would stream, plus a key configure does not own.
+        put(self.config_path(), json.dumps({"canvas": [{"width": 720, "height": 1280, "streaming_match_main": True,
+            "stream_server": "rtmp://x/live", "stream_key": "k", "grid_mode": True,
+            "stream_outputs": [{"stream_server": "rtmp://x/live", "enabled": True}]}]}))
+        self.assertNotEqual(self.run_cli("verify").returncode, 0)
+        r = self.run_cli("configure", "--confirmed-offline")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        c = json.loads(get(self.config_path()))["canvas"][0]
+        self.assertEqual((c["width"], c["height"], c["backtrack_seconds"]), (1080, 1920, 60))
+        self.assertEqual(c["backtrack_path"], os.path.join(self.t, "clips"))
+        self.assertEqual(c["stream_outputs"], [])
+        self.assertNotIn("stream_server", c)
+        self.assertTrue(c["grid_mode"], "other settings are kept")
+        self.assertFalse(os.path.exists(self.env["STREAM_EDIT_LOCK"]), "lock released")
+        r = self.run_cli("verify")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_verify_fails_when_the_canvas_could_stream(self):
+        self.assertEqual(self.run_cli("configure", "--confirmed-offline").returncode, 0)
+        cfg = json.loads(get(self.config_path()))
+        cfg["canvas"][0]["stream_outputs"] = [{"stream_server": "rtmp://x/live", "enabled": True}]
+        put(self.config_path(), json.dumps(cfg))
+        r = self.run_cli("verify")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("stream output 'rtmp://x/live' is enabled", r.stderr)
+        cfg["canvas"][0]["stream_outputs"] = []
+        cfg["canvas"][0]["streaming_match_main"] = True
+        put(self.config_path(), json.dumps(cfg))
+        self.assertIn("streaming_match_main is on", self.run_cli("verify").stderr)
+
+    def test_verify_fails_on_wrong_backtrack_or_size(self):
+        self.assertEqual(self.run_cli("configure", "--confirmed-offline").returncode, 0)
+        cfg = json.loads(get(self.config_path()))
+        cfg["canvas"][0].update({"backtrack_seconds": 30, "height": 1080})
+        put(self.config_path(), json.dumps(cfg))
+        err = self.run_cli("verify").stderr
+        self.assertIn("backtrack_seconds is 30", err)
+        self.assertIn("size is 1080x1080", err)
+
+    def test_configure_refuses_while_obs_runs(self):
+        p = subprocess.Popen([self.bin, "30"])
+        try:
+            time.sleep(0.3)
+            r = self.run_cli("configure", "--confirmed-offline")
+        finally:
+            p.kill(); p.wait()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(os.path.exists(self.config_path()))
 
     def test_lock_held_flag_needs_the_lock(self):
         r = self.run_cli("install", "--plugin", self.plugin, "--confirmed-offline", "--lock-held")

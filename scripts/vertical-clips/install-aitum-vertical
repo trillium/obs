@@ -2,7 +2,9 @@
 """Install or remove the Aitum Vertical plugin on the MacBook's OBS, with a backup.
 
     install-aitum-vertical install  --plugin vertical-canvas-macos-universal.pkg --confirmed-offline [--dry-run] [--lock-held]
-    install-aitum-vertical rollback --backup DIR --confirmed-offline [--lock-held]
+    install-aitum-vertical rollback --backup DIR --confirmed-offline [--lock-held] [--allow-revert]
+    install-aitum-vertical configure --confirmed-offline [--lock-held]
+    install-aitum-vertical verify
 
 Only when the channel is offline and OBS is quit. Takes the shared stream-edit
 lock (~/.local/state/stream-edits.lock, a directory made with mkdir) unless
@@ -12,10 +14,18 @@ vertical-canvas.plugin, or an already unpacked .plugin bundle. `install` copies 
 settings folder (without logs, crashes and browser caches) to
 ~/Library/Application Support/obs-studio-backups/aitum-vertical-<time>, then
 copies the plugin bundle into OBS's plugins folder. `rollback` removes that
-bundle and puts the backed-up settings back; run it if OBS crashes.
+bundle and puts the backed-up settings back; run it if OBS crashes. It first
+lists every file that changed (or appeared) since the backup, because the
+restore reverts them, and refuses until --allow-revert is given after you have
+read the list. `configure` (OBS quit) writes the vertical canvas into
+plugin_config/vertical-canvas/config.json: 1080x1920, 60 s backtrack to
+~/Movies/Stream clips on the profile's encoder, Control+Option+C to save,
+never streamed and no separate vertical recording. `verify` (read-only) fails
+unless that file shows exactly those settings. The scene layout (webcam on top,
+screen below) stays a click in OBS.
 Test overrides: OBS_DIR, BACKUP_ROOT, STREAM_EDIT_LOCK, OBS_PROCESS_NAME.
 """
-import argparse, json, os, shutil, subprocess, sys, tempfile, time
+import argparse, filecmp, json, os, shutil, subprocess, sys, tempfile, time
 
 HOME = os.path.expanduser("~")
 OBS_DIR = os.environ.get("OBS_DIR", os.path.join(HOME, "Library/Application Support/obs-studio"))
@@ -24,6 +34,11 @@ LOCK = os.environ.get("STREAM_EDIT_LOCK", os.path.join(HOME, ".local/state/strea
 PROC = os.environ.get("OBS_PROCESS_NAME", "OBS")
 SKIP = {"logs", "crashes", "updates", "cache"}
 SKIP_PLUGIN_CONFIG = {"obs-browser"}
+
+
+CONFIG = os.path.join(OBS_DIR, "plugin_config", "vertical-canvas", "config.json")
+CLIPS = os.environ.get("CLIPS_DIR", os.path.join(HOME, "Movies", "Stream clips"))
+HOTKEY = [{"key": "OBS_KEY_C", "control": True, "alt": True}]
 
 
 def die(msg):
@@ -92,14 +107,51 @@ def install_bundle(a, plugin):
     print(f"backup: {dest}\ninstalled: {target}")
 
 
+def files_under(root, skip_top, skip_paths):
+    found = set()
+    for d, dirs, files in os.walk(root):
+        rel_d = os.path.relpath(d, root)
+        if rel_d == ".":
+            dirs[:] = [x for x in dirs if x not in skip_top]
+        dirs[:] = [x for x in dirs if os.path.normpath(os.path.join(rel_d, x)) not in skip_paths]
+        for f in files:
+            found.add(os.path.normpath(os.path.join(rel_d, f)))
+    return found
+
+
+def changes_since_backup(backup, plugin_name):
+    """Paths the restore would revert, delete or bring back, as (what, path)."""
+    own = {os.path.join("plugins", plugin_name), os.path.join("plugin_config", "vertical-canvas"),
+           os.path.join("plugin_config", "obs-browser")}
+    now = files_under(OBS_DIR, SKIP, own)
+    then = files_under(backup, SKIP, own) - {"install-manifest.json"}
+    out = []
+    for rel in sorted(now | then):
+        cur, old = os.path.join(OBS_DIR, rel), os.path.join(backup, rel)
+        if rel in now and rel not in then:
+            out.append(("delete (added since the backup)", rel))
+        elif rel in then and rel not in now:
+            out.append(("restore (removed since the backup)", rel))
+        elif not filecmp.cmp(cur, old, shallow=False):
+            out.append(("revert (edited since the backup)", rel))
+    return out
+
+
 def do_rollback(a):
     man_path = os.path.join(a.backup, "install-manifest.json")
     if not os.path.isfile(man_path):
         die("--backup is not a backup made by this script (no install-manifest.json)")
     man = json.load(open(man_path))
+    changes = changes_since_backup(a.backup, man["plugin"])
+    if changes and not a.allow_revert:
+        lines = "\n".join(f"  {what}: {rel}" for what, rel in changes)
+        die("the restore would undo these changes made since the backup:\n" + lines +
+            "\nnothing was changed. Read the list: it may hold other edits you want to keep"
+            " (plugins, scenes, privacy settings). Run again with --allow-revert to restore anyway.")
     plugin = os.path.join(OBS_DIR, "plugins", man["plugin"])
     if os.path.exists(plugin):
         shutil.rmtree(plugin)
+    shutil.rmtree(os.path.dirname(CONFIG), ignore_errors=True)
     for item in os.listdir(a.backup):
         if item == "install-manifest.json":
             continue
@@ -123,6 +175,71 @@ def do_rollback(a):
     print("removed plugin and restored settings from " + a.backup)
 
 
+def verify_config():
+    """Problems with the vertical canvas settings; empty means it is set up and never streams."""
+    try:
+        with open(CONFIG) as f:
+            cfg = json.load(f)
+    except FileNotFoundError:
+        return [f"{CONFIG} does not exist (run configure, or open the plugin once)"]
+    except ValueError as e:
+        return [f"{CONFIG} is not valid JSON: {e}"]
+    canvases = cfg.get("canvas")
+    if not isinstance(canvases, list) or not canvases:
+        return ["no canvas in the config"]
+    out = []
+    for n, c in enumerate(canvases, 1):
+        tag = f"canvas {n}: "
+        if (c.get("width"), c.get("height")) != (1080, 1920):
+            out.append(f"{tag}size is {c.get('width')}x{c.get('height')}, expected 1080x1920")
+        if c.get("backtrack") is not True:
+            out.append(tag + "backtrack is off")
+        if c.get("backtrack_seconds") != 60:
+            out.append(f"{tag}backtrack_seconds is {c.get('backtrack_seconds')}, expected 60")
+        if os.path.normpath(c.get("backtrack_path") or "") != os.path.normpath(CLIPS):
+            out.append(f"{tag}backtrack_path is {c.get('backtrack_path')!r}, expected {CLIPS}")
+        if c.get("save_backtrack_hotkey") != HOTKEY:
+            out.append(tag + "save-backtrack hotkey is not Control+Option+C")
+        if c.get("streaming_match_main"):
+            out.append(tag + "streaming_match_main is on: the canvas would stream whenever the main stream does")
+        if c.get("recording_match_main"):
+            out.append(tag + "recording_match_main is on: the canvas would record a second file")
+        if c.get("record_advanced_settings"):
+            out.append(tag + "record_advanced_settings is on: the backtrack would not follow the profile's Apple VT encoder")
+        for o in c.get("stream_outputs") or []:
+            if o.get("enabled"):
+                out.append(f"{tag}stream output {o.get('stream_server')!r} is enabled")
+        if c.get("stream_server"):
+            out.append(tag + "a stream_server is set; the canvas would stream to it")
+    return out
+
+
+def do_configure(a):
+    try:
+        with open(CONFIG) as f:
+            cfg = json.load(f)
+        shutil.copy2(CONFIG, CONFIG + ".before-configure-" + time.strftime("%Y%m%d-%H%M%S"))
+    except FileNotFoundError:
+        cfg = {}
+    canvases = cfg.get("canvas") or [{}]
+    c = canvases[0]
+    c.update({"width": 1080, "height": 1920, "backtrack": True, "backtrack_seconds": 60,
+              "backtrack_path": CLIPS, "save_backtrack_hotkey": HOTKEY,
+              "streaming_match_main": False, "recording_match_main": False,
+              "record_advanced_settings": False, "stream_outputs": []})
+    c.pop("stream_server", None)
+    c.pop("stream_key", None)
+    cfg["canvas"] = canvases[:1]
+    os.makedirs(CLIPS, exist_ok=True)
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    with open(CONFIG, "w") as f:
+        json.dump(cfg, f, indent=4)
+    problems = verify_config()
+    if problems:
+        die("wrote the config but it does not verify: " + "; ".join(problems))
+    print("configured " + CONFIG)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -131,10 +248,20 @@ def main():
     i.add_argument("--dry-run", action="store_true")
     r = sub.add_parser("rollback")
     r.add_argument("--backup", required=True)
-    for p in (i, r):
+    r.add_argument("--allow-revert", action="store_true")
+    c = sub.add_parser("configure")
+    sub.add_parser("verify")
+    for p in (i, r, c):
         p.add_argument("--confirmed-offline", action="store_true")
         p.add_argument("--lock-held", action="store_true")
     a = ap.parse_args()
+    if a.cmd == "verify":
+        problems = verify_config()
+        for p in problems:
+            print("PROBLEM: " + p, file=sys.stderr)
+        if not problems:
+            print("ok: 1080x1920 canvas, 60 s backtrack, never streamed")
+        sys.exit(1 if problems else 0)
     if not a.confirmed_offline:
         die("refusing without --confirmed-offline: check the channel is offline and OBS is not recording first")
     if obs_running():
@@ -146,7 +273,7 @@ def main():
         take_lock()
         held = True
     try:
-        (do_install if a.cmd == "install" else do_rollback)(a)
+        {"install": do_install, "rollback": do_rollback, "configure": do_configure}[a.cmd](a)
     finally:
         if held:
             os.rmdir(LOCK)
