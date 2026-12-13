@@ -6,8 +6,8 @@
 
 Firebot passes the viewer's words percent-encoded ($encodeForUrl) so that no
 character in them can reach the program's argument parsing. The control
-center keeps the line at /api/now and refuses a write that does not come from
-this machine, so this must run on the machine that serves it. Always exits 0
+center keeps the line at /api/now and refuses a write whose Host is not
+loopback, so this must run on the machine that serves it. Always exits 0
 and prints something, so the command never posts an empty line.
 """
 
