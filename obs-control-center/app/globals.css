@@ -138,3 +138,9 @@
 	pointer-events: none;
 	z-index: 50;
 }
+
+@keyframes caption-fade {
+	to {
+		opacity: 0;
+	}
+}

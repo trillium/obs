@@ -184,6 +184,14 @@ Kept state after the OBS health fixes. Keys and token-bearing URLs are never wri
 - **System audio:** `[1080p] Screen + Side` takes browser audio only through the app captures `AudioCaptureChrome`, `AudioCaptureChromeBeta` and `AudioCaptureFirefox` (the Firefox one is switched off in that scene). The whole-system `System audio capture` item was removed; that source was already muted, so this changes no sound and keeps a future unmute from doubling the app captures.
 - **Known issue (not fixed here):** the source `Display Capture (NO PII MASK)` fails to create when OBS starts (the log says `Failed to create source`). It is the screen in `[1080p] Screen + Side`, `Screen Share`, `Screen + Side (Muted)` and, through `Screen Pixel Pipe`, both Private scenes, so every screen scene is blank until it is fixed. OBS keeps a source that failed to create empty, so changing its display while OBS runs does not help. Connect the display it points at and restart OBS, or re-point the source with OBS quit.
 
+## Live captions page (control center)
+
+`/captions` in `obs-control-center` is an OBS browser source sized 1440x270, the slot under the code in `[1080p] Screen + Side` (the screen box is 1440x810 at the top left). It reads the text of LocalVocal's caption text source over obs-websocket, shows at most two lines, and fades a line 5 s after its last update. A phrase Talon ran as a spoken command within 2 s (from `/api/commands`, the same history the Commands page reads) is left out; repeats and reverses never hide a caption.
+
+Source URL query: `source` (the OBS text source LocalVocal writes to, default `LocalVocal Captions`), `ws` (default `ws://127.0.0.1:4455`) and `password` (the obs-websocket password, only when one is set; it ends up in the OBS scene file, so keep it out of git the way the StreamElements token is). Logic lives in `app/lib/captions.ts` and `app/lib/obsWebsocket.ts`, tested by `npm test`.
+
+Not set up yet: the LocalVocal filter on `RodeConnect_intended_mic_input`, its text source, the Twitch closed-caption output and the browser source in the scene. Those steps need the MacBook's OBS.
+
 ## Pre-Stream Checklist
 
 See [PRE-STREAM.md](PRE-STREAM.md).
