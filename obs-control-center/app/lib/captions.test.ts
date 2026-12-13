@@ -11,6 +11,7 @@ import {
 	dropTalonCommands,
 	emptyCaptions,
 	expireCaptions,
+	visibleLines,
 } from "./captions.ts";
 import { parseCommand } from "./talonHistory.ts";
 
@@ -49,6 +50,21 @@ function voiceLine(phrase: string, timestamp: string): string {
 const RAN = "2026-12-12T18:10:00.000000";
 const T = commandTime(RAN);
 
+function reverseV1Line(timestamp: string): string {
+	return JSON.stringify({
+		command: { trigger: "go", rule: null, display: "go back" },
+		phrase: { words: ["go", "back"], text: "go back" },
+		opposite: { exists: true, trigger: "reverse", reversible: true },
+		context: { app: { name: "Code" } },
+		timestamp,
+		metadata: { success: true },
+	});
+}
+
+function reverseV2Line(timestamp: string): string {
+	return voiceLine("go back", timestamp).replace('"voice"', '"reverse"');
+}
+
 function history(...lines: string[]) {
 	return lines.flatMap((l) => {
 		const c = parseCommand(l);
@@ -58,14 +74,14 @@ function history(...lines: string[]) {
 
 test("a caption that is only a spoken command within 2 s is dropped", () => {
 	const h = history(voiceLine("go to definition", RAN));
-	assert.equal(dropTalonCommands("Go to definition.", T + 1500, h), "");
-	assert.equal(dropTalonCommands("go to definition", T - 1900, h), "");
+	assert.equal(dropTalonCommands("Go to definition.", [T + 1500], h), "");
+	assert.equal(dropTalonCommands("go to definition", [T - 1900], h), "");
 });
 
 test("the same words outside the 2 s window are kept", () => {
 	const h = history(voiceLine("go to definition", RAN));
 	assert.equal(
-		dropTalonCommands("go to definition", T + 2001, h),
+		dropTalonCommands("go to definition", [T + 2001], h),
 		"go to definition",
 	);
 });
@@ -73,37 +89,55 @@ test("the same words outside the 2 s window are kept", () => {
 test("ordinary speech around a command keeps the speech", () => {
 	const h = history(voiceLine("save file", RAN));
 	assert.equal(
-		dropTalonCommands("so now I save file and move on", T, h),
+		dropTalonCommands("so now I save file and move on", [T], h),
 		"so now I and move on",
 	);
 	assert.equal(
-		dropTalonCommands("this is plain speech", T, h),
+		dropTalonCommands("this is plain speech", [T], h),
 		"this is plain speech",
 	);
 });
 
 test("a partial caption of a longer command is dropped", () => {
 	const h = history(voiceLine("go to definition", RAN));
-	assert.equal(dropTalonCommands("go to", T + 500, h), "");
+	assert.equal(dropTalonCommands("go to", [T + 500], h), "");
 });
 
-test("a repeat or reverse record, or an unreadable line, hides nothing", () => {
-	const h = history(REPEAT_LINE, "not json");
-	assert.equal(h.length, 1);
-	assert.equal(h[0].kind, "repeat");
+test("Whisper digits match the number words Talon records", () => {
+	const h = history(
+		voiceLine("go line twenty", RAN),
+		voiceLine("tab three", RAN),
+		voiceLine("go line one hundred twenty one", RAN),
+	);
+	assert.equal(dropTalonCommands("Go line 20.", [T], h), "");
+	assert.equal(dropTalonCommands("tab 3", [T], h), "");
+	assert.equal(dropTalonCommands("Go line 121.", [T], h), "");
+	assert.equal(dropTalonCommands("I have 20 tabs", [T], h), "I have 20 tabs");
+});
+
+test("repeat and reverse records, and an unreadable line, hide nothing", () => {
+	const h = history(
+		REPEAT_LINE,
+		reverseV2Line(RAN),
+		reverseV1Line(RAN),
+		"not json",
+	);
+	assert.deepEqual(
+		h.map((c) => c.kind),
+		["repeat", "reverse", "reverse"],
+	);
 	assert.equal(
-		dropTalonCommands(
-			"user pondering enable",
-			commandTime("2026-12-12T18:03:29.777426"),
-			h,
-		),
-		"user pondering enable",
+		dropTalonCommands("go back user pondering enable", [T], h),
+		"go back user pondering enable",
 	);
 });
 
 function feed(texts: [string, number][]): CaptionState {
 	return texts.reduce((s, [t, at]) => addCaption(s, t, at), emptyCaptions);
 }
+
+const shown = (s: CaptionState, h: ReturnType<typeof history>) =>
+	visibleLines(s, h).map((l) => l.text);
 
 test("a growing sentence replaces its line and a third sentence pushes out the first", () => {
 	const growing = feed([
@@ -123,6 +157,35 @@ test("a growing sentence replaces its line and a third sentence pushes out the f
 		three.lines.map((l) => l.text),
 		["second sentence", "third sentence"],
 	);
+});
+
+test("a command stays out of a sentence that keeps growing past 2 s", () => {
+	const h = history(voiceLine("save file", RAN));
+	const s = feed([
+		["save", T],
+		["save file", T + 900],
+		["save file and", T + 2600],
+		["save file and move on", T + 3400],
+	]);
+	assert.deepEqual(shown(s, h), ["and move on"]);
+});
+
+test("a caption shown before Talon's history line arrives is removed once it does", () => {
+	const s = feed([
+		["save file", T + 100],
+		["save file", T + 600],
+	]);
+	assert.deepEqual(shown(s, []), ["save file"]);
+	assert.deepEqual(shown(s, history(voiceLine("save file", RAN))), []);
+});
+
+test("a line made only of a command takes no place on screen", () => {
+	const h = history(voiceLine("save file", RAN));
+	const s = feed([
+		["save file", T],
+		["so that is done", T + 4000],
+	]);
+	assert.deepEqual(shown(s, h), ["so that is done"]);
 });
 
 test("a line goes 5 s after its last update, not its first", () => {

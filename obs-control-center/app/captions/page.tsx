@@ -24,7 +24,7 @@ export default function Captions() {
 			source: q.get("source") ?? "LocalVocal Captions",
 		});
 	}, []);
-	const { lines } = useCaptions(config);
+	const lines = useCaptions(config);
 
 	return (
 		<div
@@ -32,6 +32,7 @@ export default function Captions() {
 				isObs ? "w-[1440px]" : "w-full max-w-[1440px] bg-black/40"
 			}`}
 		>
+			{isObs && <style>{"body{background:transparent!important}"}</style>}
 			{/* Two lines of text high, so a long sentence can never show a third. */}
 			<div className="flex max-h-[88px] flex-col justify-end overflow-hidden">
 				{lines.map((line) => (

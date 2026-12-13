@@ -1,5 +1,6 @@
 /** obs-websocket 5.x: the pieces the captions page needs to read one text source. */
 
+/** The Inputs event category, bit 3 of the protocol's event subscription mask. */
 export const EVENT_SUBSCRIPTION_INPUTS = 1 << 3;
 
 async function sha256Base64(text: string): Promise<string> {
@@ -39,39 +40,22 @@ export async function identifyMessage(hello: Hello, password: string) {
 	return { op: 1, d };
 }
 
-export function getInputSettingsRequest(inputName: string, requestId: string) {
-	return {
-		op: 6,
-		d: {
-			requestType: "GetInputSettings",
-			requestId,
-			requestData: { inputName },
-		},
-	};
-}
-
-/**
- * The text of `source` carried by a server message, or null when the message
- * is about something else. Covers the reply to GetInputSettings and the
- * InputSettingsChanged event LocalVocal causes each time it rewrites the text.
- */
 interface ServerData {
-	requestId?: string;
-	responseData?: { inputSettings?: { text?: unknown } };
 	eventType?: string;
 	eventData?: { inputName?: string; inputSettings?: { text?: unknown } };
 }
 
+/**
+ * The text of `source` carried by a server message, or null when the message
+ * is about something else: the InputSettingsChanged event LocalVocal causes
+ * each time it rewrites the text. The saved text is never read on connect, as
+ * it could replay a phrase that was dropped when it was spoken.
+ */
 export function captionTextFrom(
 	message: { op: number; d: ServerData },
 	source: string,
-	requestId: string,
 ): string | null {
 	const d = message.d;
-	if (message.op === 7 && d.requestId === requestId) {
-		const t = d.responseData?.inputSettings?.text;
-		return typeof t === "string" ? t : null;
-	}
 	if (
 		message.op === 5 &&
 		d.eventType === "InputSettingsChanged" &&

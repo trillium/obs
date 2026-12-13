@@ -1,17 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
 	addCaption,
 	type CaptionState,
-	dropTalonCommands,
 	emptyCaptions,
 	expireCaptions,
+	visibleLines,
 } from "../lib/captions";
-import {
-	captionTextFrom,
-	getInputSettingsRequest,
-	identifyMessage,
-} from "../lib/obsWebsocket";
-import { type Command, useCommandHistory } from "./useCommandHistory";
+import { captionTextFrom, identifyMessage } from "../lib/obsWebsocket";
+import { useCommandHistory } from "./useCommandHistory";
 
 export interface CaptionsConfig {
 	url: string;
@@ -19,16 +15,18 @@ export interface CaptionsConfig {
 	source: string;
 }
 
-const REQUEST_ID = "captions-initial";
 const RETRY_MS = 3000;
 
-/** Lines of LocalVocal's text, minus what Talon ran as commands, aged out after 5 s. */
-export function useCaptions(config: CaptionsConfig): CaptionState {
+/**
+ * Lines of LocalVocal's text, minus what Talon ran as commands, aged out after
+ * 5 s. The filter runs on every render's history, so a command that Talon
+ * logs after its caption arrived still removes it.
+ */
+export function useCaptions(
+	config: CaptionsConfig,
+): { text: string; at: number }[] {
 	const [state, setState] = useState<CaptionState>(emptyCaptions);
 	const history = useCommandHistory(20);
-	// The socket outlives renders, so it reads the newest history through a ref.
-	const getHistory = useRef<Command[]>([]);
-	getHistory.current = history;
 
 	useEffect(() => {
 		let ws: WebSocket | null = null;
@@ -43,16 +41,9 @@ export function useCaptions(config: CaptionsConfig): CaptionState {
 					ws?.send(
 						JSON.stringify(await identifyMessage(msg.d, config.password)),
 					);
-				} else if (msg.op === 2) {
-					ws?.send(
-						JSON.stringify(getInputSettingsRequest(config.source, REQUEST_ID)),
-					);
 				}
-				const text = captionTextFrom(msg, config.source, REQUEST_ID);
-				if (text === null) return;
-				const now = Date.now();
-				const kept = dropTalonCommands(text, now, getHistory.current);
-				setState((s) => addCaption(s, kept, now));
+				const text = captionTextFrom(msg, config.source);
+				if (text !== null) setState((s) => addCaption(s, text, Date.now()));
 			};
 			ws.onclose = () => {
 				if (!closed) retry = setTimeout(connect, RETRY_MS);
@@ -74,5 +65,5 @@ export function useCaptions(config: CaptionsConfig): CaptionState {
 		return () => clearInterval(id);
 	}, []);
 
-	return state;
+	return useMemo(() => visibleLines(state, history), [state, history]);
 }

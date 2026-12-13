@@ -190,7 +190,7 @@ Kept state after the OBS health fixes. Keys and token-bearing URLs are never wri
 
 Source URL query: `source` (the OBS text source LocalVocal writes to, default `LocalVocal Captions`), `ws` (default `ws://127.0.0.1:4455`) and `password` (the obs-websocket password, only when one is set; it ends up in the OBS scene file, so keep it out of git the way the StreamElements token is). Logic lives in `app/lib/captions.ts` and `app/lib/obsWebsocket.ts`, tested by `npm test`.
 
-Not set up yet: the LocalVocal filter on `RodeConnect_intended_mic_input`, its text source, the Twitch closed-caption output and the browser source in the scene. Those steps need the MacBook's OBS.
+Not set up yet: the LocalVocal filter on `RodeConnect_intended_mic_input`, its text source and the browser source in the scene. Twitch closed captions are not used: they would carry Talon commands. Those steps need the MacBook's OBS.
 
 ## Pre-Stream Checklist
 

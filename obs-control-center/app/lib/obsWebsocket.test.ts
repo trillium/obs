@@ -6,7 +6,6 @@ import { test } from "node:test";
 import {
 	authString,
 	captionTextFrom,
-	EVENT_SUBSCRIPTION_INPUTS,
 	identifyMessage,
 } from "./obsWebsocket.ts";
 
@@ -21,7 +20,7 @@ test("identify subscribes to input events and sends auth only when asked", async
 	const open = await identifyMessage({}, "ignored");
 	assert.deepEqual(open, {
 		op: 1,
-		d: { rpcVersion: 1, eventSubscriptions: EVENT_SUBSCRIPTION_INPUTS },
+		d: { rpcVersion: 1, eventSubscriptions: 8 },
 	});
 	const locked = await identifyMessage(
 		{ authentication: { challenge: "challenge456", salt: "salt123" } },
@@ -33,7 +32,7 @@ test("identify subscribes to input events and sends auth only when asked", async
 	);
 });
 
-test("text comes from the named source's change event and the first reply, nothing else", () => {
+test("text comes only from the named source's change event", () => {
 	const event = (inputName: string) => ({
 		op: 5,
 		d: {
@@ -42,17 +41,16 @@ test("text comes from the named source's change event and the first reply, nothi
 		},
 	});
 	assert.equal(
-		captionTextFrom(event("LocalVocal Captions"), "LocalVocal Captions", "r"),
+		captionTextFrom(event("LocalVocal Captions"), "LocalVocal Captions"),
 		"hello there",
 	);
-	assert.equal(
-		captionTextFrom(event("Other"), "LocalVocal Captions", "r"),
-		null,
-	);
-	const reply = {
+	assert.equal(captionTextFrom(event("Other"), "LocalVocal Captions"), null);
+});
+
+test("a saved-text reply to a settings read is never shown as a caption", () => {
+	const reply: { op: number; d: Record<string, unknown> } = {
 		op: 7,
-		d: { requestId: "r", responseData: { inputSettings: { text: "first" } } },
+		d: { requestId: "r", responseData: { inputSettings: { text: "old" } } },
 	};
-	assert.equal(captionTextFrom(reply, "x", "r"), "first");
-	assert.equal(captionTextFrom(reply, "x", "other"), null);
+	assert.equal(captionTextFrom(reply, "x"), null);
 });
