@@ -14,7 +14,8 @@ Run through before every stream.
 
 ## PII Mask
 
-- [ ] Start daemon: `PiiMaskDaemon` (or verify already running)
+- [ ] `stream-mode on` starts `PiiMaskDaemon` and runs `pii diag` from the commands in `~/.config/obs-stream-mode/pii.conf`, and starts the Private-scene watcher; it fails loudly if either is not up
+- [ ] `auto-private check` with a sensitive window in front — shows the app, title and match
 - [ ] `pii diag` — confirm daemon alive, full_mask off, shm fresh
 - [ ] `pii show` — review safe/masked windows, verify nothing sensitive is SHOW
 

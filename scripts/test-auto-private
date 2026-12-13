@@ -13,8 +13,9 @@ export AUTO_PRIVATE_FRONT_CMD="cat $T/front"
 AP="$HERE/auto-private"
 PRIV='[1080p] Screen + Side (Private)'
 mkdir -p "$AUTO_PRIVATE_CONFIG_DIR"
-printf '# made-up\nExample Mail\nexample passwords\n' > "$AUTO_PRIVATE_CONFIG_DIR/apps.txt"
-printf 'Example Bank - Sign in\n' > "$AUTO_PRIVATE_CONFIG_DIR/titles.txt"
+# the last entry of each list has no trailing newline
+printf 'Example Mail\nexample passwords' > "$AUTO_PRIVATE_CONFIG_DIR/apps.txt"
+printf '# made-up\nExample Bank - Sign in' > "$AUTO_PRIVATE_CONFIG_DIR/titles.txt"
 printf 'get_scene=cat %s/scene\nset_scene=echo "$1" > %s/scene\n' "$T" "$T" > "$AUTO_PRIVATE_CONFIG_DIR/commands.conf"
 front() { printf '%s\t%s\n' "$1" "$2" > "$T/front"; }
 scene() { cat "$T/scene"; }

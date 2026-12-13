@@ -88,12 +88,12 @@ load_config() {
   local line
   APPS=(); TITLES=()
   if [[ -f "$CONFIG_DIR/apps.txt" ]]; then
-    while IFS= read -r line; do
+    while IFS= read -r line || [[ -n "$line" ]]; do
       [[ "$line" =~ ^[[:space:]]*(#|$) ]] || APPS+=("$line")
     done < "$CONFIG_DIR/apps.txt"
   fi
   if [[ -f "$CONFIG_DIR/titles.txt" ]]; then
-    while IFS= read -r line; do
+    while IFS= read -r line || [[ -n "$line" ]]; do
       [[ "$line" =~ ^[[:space:]]*(#|$) ]] || TITLES+=("$line")
     done < "$CONFIG_DIR/titles.txt"
   fi
