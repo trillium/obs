@@ -16,16 +16,12 @@ test("authString follows the obs-websocket 5 challenge response", async () => {
 	);
 });
 
-test("identify subscribes to input events and sends auth only when asked", async () => {
-	const open = await identifyMessage({}, "ignored", 8);
-	assert.deepEqual(open, {
-		op: 1,
-		d: { rpcVersion: 1, eventSubscriptions: 8 },
-	});
+test("identify leaves out subscriptions unless given, and sends auth only when asked", async () => {
+	const open = await identifyMessage({}, "ignored");
+	assert.deepEqual(open, { op: 1, d: { rpcVersion: 1 } });
 	const locked = await identifyMessage(
 		{ authentication: { challenge: "challenge456", salt: "salt123" } },
 		"supersecretpassword",
-		8,
 	);
 	assert.equal(
 		(locked.d as { authentication: string }).authentication,

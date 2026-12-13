@@ -11,7 +11,9 @@ import { followCaptionSource } from "./captionFeed.ts";
 
 test("logs in with the password from OBS's config and relays only the named source's text", async () => {
 	const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
-	const identified = new Promise<{ d: { authentication?: string } }>((res) => {
+	const identified = new Promise<{
+		d: { authentication?: string; eventSubscriptions?: number };
+	}>((res) => {
 		wss.on("connection", (sock) => {
 			sock.send(
 				JSON.stringify({
@@ -56,10 +58,13 @@ test("logs in with the password from OBS's config and relays only the named sour
 		);
 	});
 	assert.equal(await text, "hello there");
+	const identify = await identified;
 	assert.equal(
-		(await identified).d.authentication,
+		identify.d.authentication,
 		"6twMlPBVj3ybvQB4m04DkbGv/NVjl7ed9emm/qfGi0g=",
 	);
+	// Inputs is 1 << 3 in the obs-websocket 5 protocol; without it OBS sends no InputSettingsChanged.
+	assert.equal(identify.d.eventSubscriptions, 8);
 	wss.close();
 });
 
