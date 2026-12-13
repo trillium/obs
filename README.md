@@ -93,6 +93,40 @@ stream-mode reading [--minutes N]  # busy cores, P/E split, process starts a sec
 - `scripts/test-stream-mode` runs `on`/`off`/`reading` against a stand-in
   `launchctl`.
 
+### `obs-audio-check` — Bring Back Browser Audio Before Going Live
+
+OBS on the MacBook hears the browsers through ScreenCaptureKit audio captures
+(`AudioCaptureChrome`, `AudioCaptureChromeBeta`, `AudioCaptureFirefox`, and the
+muted `System audio capture`). OBS shows no warning when they go silent:
+
+- OBS starts, or loads the scene collection, while the displays are asleep: the
+  capture fails to create ("Failed to create source" in OBS's log) and stays
+  empty until the collection loads again.
+- The display turns off after the capture started (idle display sleep or
+  `pmset displaysleepnow`): ScreenCaptureKit stops the stream ("Stream stopped
+  as no capture source was not found") and OBS never restarts it.
+- The browser was closed when the capture last started: the capture holds no
+  app, so it hears nothing after the browser opens.
+
+```bash
+scripts/obs-audio-check          # wake the display, bring the captures back, check OBS's log
+scripts/obs-audio-check --check  # only list captures OBS failed to create; changes nothing
+```
+
+A run wakes the displays and waits for the main one, reloads the scene
+collection (switching to another collection and back) if a capture was not
+created, restarts every capture (a stopped one through its Reactivate button, a
+running one by applying its settings again), and reads OBS's log for capture
+failures written during the run. It warns about app captures whose browser is
+not open, and fails while the screen is locked, because the lock screen turns
+the display off again within a minute. While any OBS output runs it never
+reloads and restarts only the captures that stopped. Exit 0 = all running; 2 =
+a capture is still missing or failed to start, or the screen is locked, with
+the fix printed; 3 = the check could not finish, such as when OBS's WebSocket
+server cannot be reached. It reads the WebSocket password from OBS's own
+`plugin_config/obs-websocket/config.json` and never prints it.
+`scripts/test-obs-audio-check` runs it against a stand-in obs-websocket server.
+
 ### `feed-doctor` — Rowing Overlay Triage
 
 Pinpoints a frozen rowing-metrics overlay in seconds by walking the live
@@ -182,6 +216,7 @@ Kept state after the OBS health fixes. Keys and token-bearing URLs are never wri
 - **Plugins:** one copy of the PII mask plugin, `pii-mask-filter.plugin`. OBS on macOS loads only `.plugin` bundles, and a second `.bundle` copy caused a duplicate-registration warning, so it was removed.
 - **Mic:** `RØDE Connect Stream` (the RØDE Connect app's Stream mix, carrying the RØDE Wireless GO II, 48000 Hz) is the only mic, used by `RodeConnect_intended_mic_input` in every main scene. The Jabra Mic source and the `[1080p] Screen Share (Jabra)` scene were removed; the Jabra's 16 kHz Bluetooth headset caused every reconnect seen in the logs.
 - **System audio:** `[1080p] Screen + Side` takes browser audio only through the app captures `AudioCaptureChrome`, `AudioCaptureChromeBeta` and `AudioCaptureFirefox` (the Firefox one is switched off in that scene). The whole-system `System audio capture` item was removed; that source was already muted, so this changes no sound and keeps a future unmute from doubling the app captures.
+  - **They stop when the display sleeps:** all four captures fail to create when OBS loads the collection with the displays asleep, and all four stop whenever the display turns off while they run. In the kept logs, each such display-off moment in `pmset -g log` has four "Stream stopped" lines in OBS's log in the same second. OBS 32.2.1 has no code that starts them again, and at the lock screen macOS turns the display off about 30 seconds after any wake. Run `scripts/obs-audio-check` at the unlocked MacBook right before going live (see `obs-audio-check` above and [PRE-STREAM.md](PRE-STREAM.md)).
 - **Screen source:** `Display Capture (NO PII MASK)` is the screen in `[1080p] Screen + Side`, `Screen Share`, `Screen + Side (Muted)` and, through `Screen Pixel Pipe`, both Private scenes. It has no display set, so at each start it captures the main display, as `Display Capture RAW` does.
   - **Why no display is set:** it used to be pinned to the external TV, which mirrors the built-in display. OBS's display capture only finds displays that macOS lists as separate screens. While the TV is mirrored, off or unplugged it is often not listed, so the source failed to create at 6 of 10 starts in the kept logs, and every screen scene stayed blank until the next restart. To stream the TV while it is extended rather than mirrored, make it the main display in System Settings > Displays.
   - **Sizes:** the items are sized for the built-in display's 3456x2234 capture. The screen fills 1253x810 at the top left of the 1440x810 box in Screen + Side and Muted, and 1671x1080 in Screen Share and Screen Pixel Pipe; the Private scenes pixelate the pipe into the same 1440x810 box. A display with another resolution still renders, but its items need new scales.
