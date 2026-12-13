@@ -101,8 +101,10 @@ It never leaves a Private scene you chose, and never overrides a scene you pick 
 Stopping it puts the earlier scene back only if it set Private.
 
 - The real lists are private and live only on the MacBook in `~/.config/obs-auto-private/`: `apps.txt` (exact app names), `titles.txt` (regexes for window titles) and `commands.conf` (`get_scene=` and `set_scene=` commands for OBS). `scripts/auto-private.d/` holds examples with made-up names.
-- Reading the front window title needs Accessibility permission for the app that runs it; without it only app names match.
-- `stream-mode` also runs the PII mask daemon from the commands in `STREAM_MODE_PII_START`, `STREAM_MODE_PII_STOP` and `STREAM_MODE_PII_DIAG`; unset ones are skipped. They are not set in the repo; the MacBook's own values are still to be added.
+- Reading the front window needs Automation permission for System Events, and its title needs Accessibility, both granted on the MacBook to the terminal or app that runs it; it does not work from a plain SSH session. `auto-private start` refuses when it cannot read the front app, and `auto-private check` prints the app, title and match it sees. Lists and commands are read when the watcher starts.
+- The OBS commands in `commands.conf` must read the OBS password from their own config or environment, never from the command line.
+- Stopping while a listed window is in front leaves Private on air.
+- `stream-mode on` needs the PII mask commands, from `STREAM_MODE_PII_START`, `_DIAG` and `_STOP` or `start=`, `diag=` and `stop=` lines in a private `pii.conf` beside `services.tsv`; without a start and diag command `on` fails and says not to go live. The MacBook's own values are still to be added. A stop command that fails because the daemon is already gone is reported but does not keep stream mode on.
 - `scripts/test-auto-private` runs it against a fake front window and a fake OBS.
 
 ### `feed-doctor` — Rowing Overlay Triage

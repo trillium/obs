@@ -23,7 +23,10 @@
 #   STREAM_MODE_BOOTOUT_WAIT      seconds to wait for a label to clear (default 30)
 #   STREAM_MODE_AUTO_PRIVATE      the auto-private script (default: beside this one)
 #   STREAM_MODE_PII_START / _STOP / _DIAG   commands that start the PII mask daemon,
-#                                 stop it, and check it is alive; unset = skipped
+#                                 stop it, and check it is alive. Unset, they come
+#                                 from start=, stop= and diag= lines in pii.conf
+#                                 beside services.tsv (private, MacBook only).
+#                                 A missing start or diag makes `on` fail.
 
 set -euo pipefail
 
@@ -36,7 +39,6 @@ MONITOR_HISTORY="${STREAM_MODE_MONITOR_HISTORY:-$HOME/code/system-monitor/data/h
 WEAK_DBM=-67
 BOOTOUT_WAIT="${STREAM_MODE_BOOTOUT_WAIT:-30}"
 AUTO_PRIVATE="${STREAM_MODE_AUTO_PRIVATE:-$(cd "$(dirname "$0")" && pwd)/auto-private}"
-export AUTO_PRIVATE_STATE_DIR="${AUTO_PRIVATE_STATE_DIR:-$STATE_DIR/auto-private}"
 
 PAUSED="$STATE_DIR/paused.txt"
 READINGS="$STATE_DIR/readings.jsonl"
@@ -151,18 +153,28 @@ network_line() {
 
 # ---------- screen privacy ----------------------------------------------------
 
+# pii_cmd KEY: the command for start, stop or diag, from the environment or
+# from KEY=... in pii.conf beside the service list.
+pii_cmd() {
+  local var="STREAM_MODE_PII_$(echo "$1" | tr '[:lower:]' '[:upper:]')" f
+  if [[ -n "${!var:-}" ]]; then echo "${!var}"; return; fi
+  f="$(dirname "$CONFIG")/pii.conf"
+  [[ -f "$f" ]] && sed -n "s/^$1=//p" "$f" | head -1
+  return 0
+}
+
 # privacy_on: start the PII mask daemon, check it, and start the window watcher.
-# Returns non-zero when a piece that is configured did not come up.
+# Returns non-zero when any piece did not come up; the service list is unaffected.
 privacy_on() {
-  local failed=0
+  local failed=0 start diag
   echo "Screen privacy:"
-  if [[ -n "${STREAM_MODE_PII_START:-}" ]]; then
-    if bash -c "$STREAM_MODE_PII_START" >/dev/null 2>&1; then echo "  PII mask daemon started"; else echo "  FAILED to start the PII mask daemon" >&2; failed=1; fi
-    if [[ -n "${STREAM_MODE_PII_DIAG:-}" ]]; then
-      if bash -c "$STREAM_MODE_PII_DIAG" >/dev/null 2>&1; then echo "  pii diag ok"; else echo "  FAILED pii diag: the screen may be unmasked" >&2; failed=1; fi
-    fi
+  start=$(pii_cmd start); diag=$(pii_cmd diag)
+  if [[ -z "$start" || -z "$diag" ]]; then
+    echo "  FAILED: no PII start or diag command (set STREAM_MODE_PII_START and _DIAG or pii.conf)" >&2
+    failed=1
   else
-    echo "  PII mask daemon: no start command set (STREAM_MODE_PII_START), skipped"
+    if bash -c "$start" >/dev/null 2>&1; then echo "  PII mask daemon started"; else echo "  FAILED to start the PII mask daemon" >&2; failed=1; fi
+    if bash -c "$diag" >/dev/null 2>&1; then echo "  pii diag ok"; else echo "  FAILED pii diag: the screen may be unmasked" >&2; failed=1; fi
   fi
   "$AUTO_PRIVATE" start || failed=1
   return "$failed"
@@ -171,10 +183,11 @@ privacy_on() {
 # privacy_off: stop the watcher and the daemon. Runs even when stream mode is
 # already off, so nothing is left behind.
 privacy_off() {
-  local failed=0
+  local failed=0 stop
   "$AUTO_PRIVATE" stop || failed=1
-  if [[ -n "${STREAM_MODE_PII_STOP:-}" ]]; then
-    if bash -c "$STREAM_MODE_PII_STOP" >/dev/null 2>&1; then echo "  PII mask daemon stopped"; else echo "  FAILED to stop the PII mask daemon" >&2; failed=1; fi
+  stop=$(pii_cmd stop)
+  if [[ -n "$stop" ]]; then
+    if bash -c "$stop" >/dev/null 2>&1; then echo "  PII mask daemon stopped"; else echo "  PII mask daemon stop command failed (already gone?)" >&2; failed=1; fi
   fi
   return "$failed"
 }
@@ -290,11 +303,14 @@ on() {
     freeze_matches "$label"
   done < <(rows_for freeze)
 
-  privacy_on || failures=$((failures + 1))
+  local privacy_failed=0
+  privacy_on || privacy_failed=1
 
   echo "Stream mode is ON. Paused $(grep -vc '^#' "$PAUSED") item(s); undo with: stream-mode off"
   network_line "$with_net"
-  [[ "$failures" == 0 ]] || { echo "$failures item(s) could not be stopped (see above)." >&2; return 1; }
+  [[ "$privacy_failed" == 0 ]] || echo "Screen privacy is NOT fully up (see above); do not go live." >&2
+  [[ "$failures" == 0 ]] || echo "$failures item(s) could not be stopped (see above)." >&2
+  [[ "$failures" == 0 && "$privacy_failed" == 0 ]] || return 1
 }
 
 # ---------- off ---------------------------------------------------------------
@@ -344,10 +360,10 @@ off() {
     done < <(grep -v '^#' "$PAUSED" || true)
   done
 
-  failures=$((failures + privacy_failed))
   if [[ "$failures" == 0 ]]; then
     rm -f "$PAUSED" "$remaining"
     echo "Stream mode is OFF."
+    [[ "$privacy_failed" == 0 ]] || { echo "Screen privacy did not stop cleanly (see above)." >&2; return 1; }
   else
     { head -1 "$PAUSED"; cat "$remaining"; } > "$PAUSED.new"
     mv "$PAUSED.new" "$PAUSED"

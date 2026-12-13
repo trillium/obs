@@ -8,6 +8,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 T="$(mktemp -d)"
 cleanup() {
+  "$HERE/auto-private" stop >/dev/null 2>&1
   for p in $(cat "$T"/pids 2>/dev/null); do
     pkill -CONT -P "$p" 2>/dev/null; kill -CONT "$p" 2>/dev/null
     pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null
@@ -112,6 +113,24 @@ check "watcher continued and state cleared" '[[ "$(wstate)" != T* ]] && [[ ! -f 
 "$HERE/auto-private" start >/dev/null 2>&1; echo started > "$T/pii"
 "$SM" off >/dev/null 2>&1
 check "off stops a leftover watcher and daemon when mode is already off" '"$HERE/auto-private" status | grep -q stopped && [[ ! -f "$T/pii" ]]'
+# a daemon that is already gone makes the stop command fail: off still finishes
+"$SM" on >/dev/null 2>&1
+rm -f "$T/pii"
+STREAM_MODE_PII_STOP="test -f $T/pii" "$SM" off >"$T/gone.out" 2>&1; rc=$?
+check "off with a failing PII stop still resumes services and clears the list" '[[ $rc -ne 0 && ! -f $PAUSED && "$(snapshot)" == "$BEFORE" ]] && ! grep -q "failed to resume" "$T/gone.out"'
+"$SM" off >/dev/null 2>&1; rc=$?
+check "and the next off is clean" '[[ $rc -eq 0 ]]'
+# no PII commands configured: on fails rather than going quiet
+env -u STREAM_MODE_PII_START -u STREAM_MODE_PII_DIAG "$SM" on >"$T/nopii.out" 2>&1; rc=$?
+check "on fails without PII start and diag commands" '[[ $rc -ne 0 ]] && grep -q "no PII start or diag" "$T/nopii.out" && grep -q "do not go live" "$T/nopii.out" && ! grep -q "could not be stopped" "$T/nopii.out"'
+"$SM" off >/dev/null 2>&1
+# commands from pii.conf beside the service list
+printf 'start=echo started > %s/pii\ndiag=test -f %s/pii\nstop=rm -f %s/pii\n' "$T" "$T" "$T" > "$T/pii.conf"
+env -u STREAM_MODE_PII_START -u STREAM_MODE_PII_DIAG -u STREAM_MODE_PII_STOP "$SM" on >/dev/null 2>&1; rc=$?
+check "on takes the PII commands from pii.conf" '[[ $rc -eq 0 && -f "$T/pii" ]]'
+env -u STREAM_MODE_PII_START -u STREAM_MODE_PII_DIAG -u STREAM_MODE_PII_STOP "$SM" off >/dev/null 2>&1
+check "off stops the daemon from pii.conf" '[[ ! -f "$T/pii" ]]'
+rm -f "$T/pii.conf"
 # daemon that fails its diag makes on fail loudly
 STREAM_MODE_PII_DIAG=false "$SM" on >"$T/diag.out" 2>&1; rc=$?
 check "on fails when pii diag fails" '[[ $rc -ne 0 ]] && grep -q "FAILED pii diag" "$T/diag.out"'

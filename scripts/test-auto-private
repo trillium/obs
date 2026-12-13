@@ -18,10 +18,10 @@ printf 'Example Bank - Sign in\n' > "$AUTO_PRIVATE_CONFIG_DIR/titles.txt"
 printf 'get_scene=cat %s/scene\nset_scene=echo "$1" > %s/scene\n' "$T" "$T" > "$AUTO_PRIVATE_CONFIG_DIR/commands.conf"
 front() { printf '%s\t%s\n' "$1" "$2" > "$T/front"; }
 scene() { cat "$T/scene"; }
-# wait_scene NAME: seconds (to 0.1) until the scene is NAME, or empty after 3 s
+# wait_scene NAME: succeeds once the scene is NAME, gives up after 3 s
 wait_scene() {
   local i
-  for i in $(seq 1 30); do [[ "$(scene)" == "$1" ]] && { echo "0.$((i / 1)) "; return 0; }; sleep 0.1; done
+  for i in $(seq 1 30); do [[ "$(scene)" == "$1" ]] && return 0; sleep 0.1; done
   return 1
 }
 fail=0
@@ -31,6 +31,12 @@ check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 AUTO_PRIVATE_CONFIG_DIR="$T/none" "$AP" start >/dev/null 2>&1; rc=$?
 check "start refuses without lists" '[[ $rc -ne 0 ]] && "$AP" status | grep -q stopped'
 
+# a front window that cannot be read: start refuses loudly
+AUTO_PRIVATE_FRONT_CMD=false "$AP" start >"$T/noread.out" 2>&1; rc=$?
+check "start refuses when the front window cannot be read" '[[ $rc -ne 0 ]] && grep -q "Automation" "$T/noread.out" && "$AP" status | grep -q stopped'
+front "Browser" "Example Bank - Sign in - Tab"
+"$AP" check > "$T/check.out"
+check "check prints the title it read and the match" 'grep -q "front title: Example Bank" "$T/check.out" && grep -q "match: yes" "$T/check.out"'
 echo "Main" > "$T/scene"; front Editor notes
 "$AP" start >/dev/null 2>&1
 check "start runs the watcher" '"$AP" status | grep -q running'
@@ -62,14 +68,24 @@ echo "Main" > "$T/scene"; front Editor notes; sleep 0.4
 front "Example Mail" Inbox; wait_scene "$PRIV" >/dev/null
 echo "Camera only" > "$T/scene"; sleep 0.6
 check "a scene picked by hand during a listed window is kept" '[[ "$(scene)" == "Camera only" ]]'
-front Editor notes; sleep 0.5
-check "and not changed when the window goes" '[[ "$(scene)" == "Camera only" ]]'
+echo "$PRIV" > "$T/scene"; sleep 0.5   # the captain then picks Private by hand, window still up
+front Editor notes; sleep 0.6
+check "a Private scene re-picked by hand during a listed window is not left when it goes" '[[ "$(scene)" == "$PRIV" ]]'
 
-# stop while Private was set by the watcher: scene goes back
-echo "Main" > "$T/scene"; front "Example Passwords" ""; wait_scene "$PRIV" >/dev/null
+# stop with a listed window in front: Private stays on air
+echo "Main" > "$T/scene"; front Editor notes; sleep 0.4
+front "Example Passwords" ""; wait_scene "$PRIV"
 "$AP" stop >/dev/null 2>&1
-check "stop puts the earlier scene back" '[[ "$(scene)" == Main ]] && "$AP" status | grep -q stopped'
-# stop leaves a scene the watcher did not set
+check "stop keeps Private while a listed window is in front" '[[ "$(scene)" == "$PRIV" ]] && "$AP" status | grep -q stopped'
+# stop puts the earlier scene back when the listed window has gone: the front
+# read is listed for the start check and one tick, then not for stop.
+echo "Main" > "$T/scene"; echo 0 > "$T/n"
+export AUTO_PRIVATE_FRONT_CMD='n=$(cat '"$T"'/n); echo $((n+1)) > '"$T"'/n; if [ $n -lt 2 ]; then printf "Example Mail\tx\n"; else printf "Editor\tx\n"; fi'
+AUTO_PRIVATE_INTERVAL=30 "$AP" start >/dev/null 2>&1; wait_scene "$PRIV"
+"$AP" stop >/dev/null 2>&1
+check "stop puts the earlier scene back once nothing listed is in front" '[[ "$(scene)" == Main ]]'
+export AUTO_PRIVATE_FRONT_CMD="cat $T/front"
+# a stop leaves a scene it did not set
 echo "Main" > "$T/scene"; front Editor notes; "$AP" start >/dev/null 2>&1; sleep 0.3
 echo "Chosen" > "$T/scene"; "$AP" stop >/dev/null 2>&1
 check "stop leaves a scene it did not set" '[[ "$(scene)" == Chosen ]]'

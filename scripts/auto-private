@@ -14,6 +14,10 @@
 #   ~/.config/obs-auto-private/commands.conf
 #       get_scene=<command printing the current scene name>
 #       set_scene=<command taking the scene name as $1>
+#   The OBS commands must read the OBS password from their own config or
+#   environment, never from the command line: these run many times a minute.
+#   Lists and commands are read when the watcher starts; restart it to change them.
+#   Needs Automation permission for System Events, and Accessibility for titles.
 # See scripts/auto-private.d/ for examples with made-up names.
 #
 # Rules: a listed front app or title switches to PRIVATE_SCENE and remembers the
@@ -28,7 +32,6 @@
 #   AUTO_PRIVATE_STATE_DIR  AUTO_PRIVATE_CONFIG_DIR  AUTO_PRIVATE_INTERVAL
 #   AUTO_PRIVATE_FRONT_CMD    prints "app<TAB>window title" for the front window
 #   AUTO_PRIVATE_SCENE        the Private scene to switch to
-#   AUTO_PRIVATE_ONCE         run this many ticks, then exit (tests)
 
 set -uo pipefail
 
@@ -52,16 +55,14 @@ conf_value() { # key -> value of key=... in commands.conf
   sed -n "s/^$1=//p" "$CONFIG_DIR/commands.conf" | head -1
 }
 
-# Plain lines only: blank lines and # comments are skipped.
-list_lines() { [[ -f "$1" ]] && grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$1"; true; }
-
 front_window() { # prints "app<TAB>title"
   if [[ -n "${AUTO_PRIVATE_FRONT_CMD:-}" ]]; then
     bash -c "$AUTO_PRIVATE_FRONT_CMD"
     return
   fi
-  # Needs Accessibility permission for the app running this; without it the
-  # title comes back empty and only app names can match.
+  # Needs Automation permission for System Events and, for the title, Accessibility,
+  # both for the app that runs this. Without Accessibility the title is empty and
+  # only app names match; without Automation the read fails outright.
   osascript <<'OSA' 2>/dev/null
 tell application "System Events"
   set p to first application process whose frontmost is true
@@ -74,37 +75,76 @@ end tell
 OSA
 }
 
+split_front() { # sets APP and TITLE from "app<TAB>title"
+  APP="${1%%$'\t'*}"
+  TITLE=""
+  [[ "$1" == *$'\t'* ]] && TITLE="${1#*$'\t'}"
+  return 0
+}
+
+# Lists are read once, in the shell, so a tick starts no process but the front read.
+APPS=(); TITLES=(); GET_CMD=""; SET_CMD=""
+load_config() {
+  local line
+  APPS=(); TITLES=()
+  if [[ -f "$CONFIG_DIR/apps.txt" ]]; then
+    while IFS= read -r line; do
+      [[ "$line" =~ ^[[:space:]]*(#|$) ]] || APPS+=("$line")
+    done < "$CONFIG_DIR/apps.txt"
+  fi
+  if [[ -f "$CONFIG_DIR/titles.txt" ]]; then
+    while IFS= read -r line; do
+      [[ "$line" =~ ^[[:space:]]*(#|$) ]] || TITLES+=("$line")
+    done < "$CONFIG_DIR/titles.txt"
+  fi
+  GET_CMD=$(conf_value get_scene)
+  SET_CMD=$(conf_value set_scene)
+}
+
 # listed APP TITLE: succeeds when the app or the title is on a list.
 listed() {
-  local app="$1" title="$2" line
-  while IFS= read -r line; do
-    [[ -n "$app" && "$(printf '%s' "$app" | tr '[:upper:]' '[:lower:]')" == "$(printf '%s' "$line" | tr '[:upper:]' '[:lower:]')" ]] && return 0
-  done < <(list_lines "$CONFIG_DIR/apps.txt")
-  while IFS= read -r line; do
-    [[ -n "$title" ]] && printf '%s' "$title" | grep -Eiq -e "$line" && return 0
-  done < <(list_lines "$CONFIG_DIR/titles.txt")
-  return 1
+  local app="$1" title="$2" x rc=1
+  shopt -s nocasematch
+  for x in ${APPS[@]+"${APPS[@]}"}; do
+    [[ -n "$app" && "$app" == "$x" ]] && rc=0
+  done
+  if [[ $rc != 0 && -n "$title" ]]; then
+    for x in ${TITLES[@]+"${TITLES[@]}"}; do
+      [[ "$title" =~ $x ]] && rc=0
+    done
+  fi
+  shopt -u nocasematch
+  return $rc
 }
 
 is_private() { [[ "$1" == *Private* ]]; }
 
-obs_get() { local c; c=$(conf_value get_scene); [[ -n "$c" ]] && bash -c "$c" 2>/dev/null | head -1; }
-obs_set() { local c; c=$(conf_value set_scene); [[ -n "$c" ]] && bash -c "$c" "$c" "$1" >/dev/null 2>&1; }
+obs_get() { bash -c "$GET_CMD" 2>/dev/null | head -1; }
+obs_set() { bash -c "$SET_CMD" _ "$1" >/dev/null 2>&1; }
 
 # ---------- watcher -----------------------------------------------------------
 
 run() {
   mkdir -p "$STATE_DIR"
-  if [[ -z "$(conf_value get_scene)" || -z "$(conf_value set_scene)" ]]; then
+  load_config
+  if [[ -z "$GET_CMD" || -z "$SET_CMD" ]]; then
     echo "auto-private: get_scene and set_scene are not set in $CONFIG_DIR/commands.conf" >&2
     return 1
   fi
-  local saved="" override=0 ticks=0 front app title current
-  # On exit, undo only our own switch.
+  local saved="" override=0 failing=0 front current
+  # On exit, undo only our own switch, and never while a listed window is in front.
   finish() {
     if [[ -n "$saved" ]]; then
+      front=$(front_window) || front=""
+      split_front "$front"
       current=$(obs_get)
-      [[ "$current" == "$PRIVATE_SCENE" ]] && obs_set "$saved" && log "stopped: back to $saved"
+      if [[ "$current" == "$PRIVATE_SCENE" ]]; then
+        if listed "$APP" "$TITLE"; then
+          log "stopped with a listed window in front: staying on $PRIVATE_SCENE"
+        elif obs_set "$saved"; then
+          log "stopped: back to $saved"
+        fi
+      fi
     fi
     exit 0
   }
@@ -112,47 +152,47 @@ run() {
   log "watcher started (pid $$)"
   while :; do
     front=$(front_window) || front=""
-    if [[ -n "$front" ]]; then
-      app="${front%%$'\t'*}"
-      title=""
-      [[ "$front" == *$'\t'* ]] && title="${front#*$'\t'}"
-      current=$(obs_get)
-      if [[ -n "$current" ]]; then
-        if listed "$app" "$title"; then
+    if [[ -z "$front" ]]; then
+      failing=$((failing + 1))
+      [[ "$failing" == 10 ]] && log "front window read keeps failing (System Events Automation permission?); nothing is being masked"
+    else
+      [[ "$failing" -ge 10 ]] && log "front window read works again"
+      failing=0
+      split_front "$front"
+      if listed "$APP" "$TITLE"; then
+        current=$(obs_get)
+        if [[ -n "$current" ]]; then
           if [[ -z "$saved" && "$override" == 0 ]]; then
             if is_private "$current"; then
               override=1   # the captain is already on a Private scene; leave it
+            elif obs_set "$PRIVATE_SCENE"; then
+              saved="$current"
+              log "listed window in front: $current -> $PRIVATE_SCENE"
             else
-              if obs_set "$PRIVATE_SCENE"; then
-                saved="$current"
-                log "listed window in front: $current -> $PRIVATE_SCENE"
-              else
-                log "could not switch to $PRIVATE_SCENE"
-              fi
+              log "could not switch to $PRIVATE_SCENE"
             fi
           elif [[ -n "$saved" && "$current" != "$PRIVATE_SCENE" ]]; then
             saved=""; override=1   # the captain picked a scene; stop managing
             log "scene changed by hand to $current; leaving it"
           fi
-        else
-          override=0
-          if [[ -n "$saved" ]]; then
-            if [[ "$current" == "$PRIVATE_SCENE" ]]; then
-              if obs_set "$saved"; then
-                log "nothing listed in front: $PRIVATE_SCENE -> $saved"
-                saved=""
-              else
-                log "could not return to $saved"
-              fi
-            else
+        fi
+      else
+        override=0
+        if [[ -n "$saved" ]]; then
+          current=$(obs_get)
+          if [[ "$current" == "$PRIVATE_SCENE" ]]; then
+            if obs_set "$saved"; then
+              log "nothing listed in front: $PRIVATE_SCENE -> $saved"
               saved=""
+            else
+              log "could not return to $saved"
             fi
+          elif [[ -n "$current" ]]; then
+            saved=""
           fi
         fi
       fi
     fi
-    ticks=$((ticks + 1))
-    [[ -n "${AUTO_PRIVATE_ONCE:-}" && "$ticks" -ge "$AUTO_PRIVATE_ONCE" ]] && { finish; }
     sleep "$INTERVAL" & wait $!
   done
 }
@@ -165,6 +205,7 @@ watcher_pid() {
 }
 
 start() {
+  local front
   mkdir -p "$STATE_DIR"
   if watcher_pid >/dev/null; then
     echo "auto-private already running (pid $(watcher_pid))"
@@ -172,6 +213,17 @@ start() {
   fi
   if [[ ! -f "$CONFIG_DIR/apps.txt" && ! -f "$CONFIG_DIR/titles.txt" ]]; then
     echo "auto-private: no lists in $CONFIG_DIR; copy scripts/auto-private.d/ there and edit." >&2
+    return 1
+  fi
+  load_config
+  if [[ -z "$GET_CMD" || -z "$SET_CMD" ]]; then
+    echo "auto-private: get_scene and set_scene are not set in $CONFIG_DIR/commands.conf" >&2
+    return 1
+  fi
+  front=$(front_window) || front=""
+  split_front "$front"
+  if [[ -z "$APP" ]]; then
+    echo "auto-private: cannot read the front window. Grant Automation (System Events) and Accessibility to this terminal or app, and note it does not work from a plain SSH session." >&2
     return 1
   fi
   nohup "$SELF" run >/dev/null 2>>"$LOG" &
@@ -208,12 +260,13 @@ status() {
 }
 
 check() {
-  local front app title
+  local front
+  load_config
   front=$(front_window) || front=""
-  app="${front%%$'\t'*}"; title=""
-  [[ "$front" == *$'\t'* ]] && title="${front#*$'\t'}"
-  echo "front app: ${app:-?}"
-  if listed "$app" "$title"; then echo "match: yes, would switch to $PRIVATE_SCENE"; else echo "match: no"; fi
+  split_front "$front"
+  echo "front app: ${APP:-? (read failed)}"
+  echo "front title: ${TITLE:-(none read)}"
+  if listed "$APP" "$TITLE"; then echo "match: yes, would switch to $PRIVATE_SCENE"; else echo "match: no"; fi
 }
 
 [[ $# -eq 1 ]] || usage
