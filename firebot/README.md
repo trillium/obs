@@ -43,7 +43,9 @@ the script that imports them. Nothing here holds a token or key.
   `/now` overlay; **`!project`** (anyone) says what it currently holds.
   `now-command.py` talks to `http://127.0.0.1:7400/api/now` (override with
   `OCC_NOW_URL`), so Firebot and the control center must run on the same
-  machine: the control center refuses writes from anywhere else. Firebot
+  machine: the control center refuses writes whose Host is not loopback or that
+  carry a proxy header or a non-loopback Origin. A machine on the LAN that forges
+  its Host header still gets through, so treat the line as unauthenticated. Firebot
   hands the text over percent-encoded (`$encodeForUrl`), so nothing a viewer
   types reaches the program's argument parsing. Text is one line of at most
   80 characters. The importer copies the script beside `rowing-snapshot.py`.
