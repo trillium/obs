@@ -21,6 +21,9 @@
 #   STREAM_MODE_MONITOR_HISTORY   system-monitor per-second history (JSON lines)
 #   STREAM_MODE_WINDOW_SECS       reading window in seconds (tests only)
 #   STREAM_MODE_BOOTOUT_WAIT      seconds to wait for a label to clear (default 30)
+#   STREAM_MODE_AUTO_PRIVATE      the auto-private script (default: beside this one)
+#   STREAM_MODE_PII_START / _STOP / _DIAG   commands that start the PII mask daemon,
+#                                 stop it, and check it is alive; unset = skipped
 
 set -euo pipefail
 
@@ -32,6 +35,8 @@ TASK_PATTERN="${STREAM_MODE_TASK_PATTERN:-(^|/)(claude|codex)( |$)}"
 MONITOR_HISTORY="${STREAM_MODE_MONITOR_HISTORY:-$HOME/code/system-monitor/data/history.jsonl}"
 WEAK_DBM=-67
 BOOTOUT_WAIT="${STREAM_MODE_BOOTOUT_WAIT:-30}"
+AUTO_PRIVATE="${STREAM_MODE_AUTO_PRIVATE:-$(cd "$(dirname "$0")" && pwd)/auto-private}"
+export AUTO_PRIVATE_STATE_DIR="${AUTO_PRIVATE_STATE_DIR:-$STATE_DIR/auto-private}"
 
 PAUSED="$STATE_DIR/paused.txt"
 READINGS="$STATE_DIR/readings.jsonl"
@@ -142,6 +147,36 @@ network_line() {
     line="$line; upload ${up:-test failed}"
   fi
   echo "$line"
+}
+
+# ---------- screen privacy ----------------------------------------------------
+
+# privacy_on: start the PII mask daemon, check it, and start the window watcher.
+# Returns non-zero when a piece that is configured did not come up.
+privacy_on() {
+  local failed=0
+  echo "Screen privacy:"
+  if [[ -n "${STREAM_MODE_PII_START:-}" ]]; then
+    if bash -c "$STREAM_MODE_PII_START" >/dev/null 2>&1; then echo "  PII mask daemon started"; else echo "  FAILED to start the PII mask daemon" >&2; failed=1; fi
+    if [[ -n "${STREAM_MODE_PII_DIAG:-}" ]]; then
+      if bash -c "$STREAM_MODE_PII_DIAG" >/dev/null 2>&1; then echo "  pii diag ok"; else echo "  FAILED pii diag: the screen may be unmasked" >&2; failed=1; fi
+    fi
+  else
+    echo "  PII mask daemon: no start command set (STREAM_MODE_PII_START), skipped"
+  fi
+  "$AUTO_PRIVATE" start || failed=1
+  return "$failed"
+}
+
+# privacy_off: stop the watcher and the daemon. Runs even when stream mode is
+# already off, so nothing is left behind.
+privacy_off() {
+  local failed=0
+  "$AUTO_PRIVATE" stop || failed=1
+  if [[ -n "${STREAM_MODE_PII_STOP:-}" ]]; then
+    if bash -c "$STREAM_MODE_PII_STOP" >/dev/null 2>&1; then echo "  PII mask daemon stopped"; else echo "  FAILED to stop the PII mask daemon" >&2; failed=1; fi
+  fi
+  return "$failed"
 }
 
 # ---------- on ----------------------------------------------------------------
@@ -255,6 +290,8 @@ on() {
     freeze_matches "$label"
   done < <(rows_for freeze)
 
+  privacy_on || failures=$((failures + 1))
+
   echo "Stream mode is ON. Paused $(grep -vc '^#' "$PAUSED") item(s); undo with: stream-mode off"
   network_line "$with_net"
   [[ "$failures" == 0 ]] || { echo "$failures item(s) could not be stopped (see above)." >&2; return 1; }
@@ -263,9 +300,11 @@ on() {
 # ---------- off ---------------------------------------------------------------
 
 off() {
+  local privacy_failed=0
+  privacy_off || privacy_failed=1
   if [[ ! -f "$PAUSED" ]]; then
     echo "Stream mode is already off."
-    return 0
+    return "$privacy_failed"
   fi
   local remaining="$PAUSED.remaining" failures=0
   : > "$remaining"
@@ -305,6 +344,7 @@ off() {
     done < <(grep -v '^#' "$PAUSED" || true)
   done
 
+  failures=$((failures + privacy_failed))
   if [[ "$failures" == 0 ]]; then
     rm -f "$PAUSED" "$remaining"
     echo "Stream mode is OFF."

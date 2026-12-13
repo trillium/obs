@@ -1,0 +1,227 @@
+#!/bin/bash
+# Switch OBS to the Private scene while a sensitive app or window is in front.
+#
+# Usage:
+#   auto-private start | stop | status   background watcher (stream-mode uses these)
+#   auto-private run                     watcher in this terminal
+#   auto-private check                   print what the lists would match
+#
+# The real lists are private and live only on the machine that runs this:
+#   ~/.config/obs-auto-private/apps.txt     one app name per line, matched exactly
+#                                           (case-insensitive) against the front app
+#   ~/.config/obs-auto-private/titles.txt   one extended regex per line, matched
+#                                           against the front window's title
+#   ~/.config/obs-auto-private/commands.conf
+#       get_scene=<command printing the current scene name>
+#       set_scene=<command taking the scene name as $1>
+# See scripts/auto-private.d/ for examples with made-up names.
+#
+# Rules: a listed front app or title switches to PRIVATE_SCENE and remembers the
+# scene it left. When nothing listed is in front it goes back, but only if the
+# scene is still the Private one this script set. A Private scene the captain
+# chose is never left, and a scene the captain picks while a listed window is
+# in front is never overridden until that window has gone.
+#
+# Saved state: ~/.local/state/obs-auto-private/ (watcher.pid, watcher.log)
+#
+# Environment overrides (tests, rarely needed):
+#   AUTO_PRIVATE_STATE_DIR  AUTO_PRIVATE_CONFIG_DIR  AUTO_PRIVATE_INTERVAL
+#   AUTO_PRIVATE_FRONT_CMD    prints "app<TAB>window title" for the front window
+#   AUTO_PRIVATE_SCENE        the Private scene to switch to
+#   AUTO_PRIVATE_ONCE         run this many ticks, then exit (tests)
+
+set -uo pipefail
+
+STATE_DIR="${AUTO_PRIVATE_STATE_DIR:-$HOME/.local/state/obs-auto-private}"
+CONFIG_DIR="${AUTO_PRIVATE_CONFIG_DIR:-$HOME/.config/obs-auto-private}"
+INTERVAL="${AUTO_PRIVATE_INTERVAL:-0.3}"
+PRIVATE_SCENE="${AUTO_PRIVATE_SCENE:-[1080p] Screen + Side (Private)}"
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+PIDFILE="$STATE_DIR/watcher.pid"
+LOG="$STATE_DIR/watcher.log"
+
+usage() {
+  echo "Usage: auto-private {start|stop|status|run|check}"
+  exit 1
+}
+
+log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
+
+conf_value() { # key -> value of key=... in commands.conf
+  [[ -f "$CONFIG_DIR/commands.conf" ]] || return 0
+  sed -n "s/^$1=//p" "$CONFIG_DIR/commands.conf" | head -1
+}
+
+# Plain lines only: blank lines and # comments are skipped.
+list_lines() { [[ -f "$1" ]] && grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$1"; true; }
+
+front_window() { # prints "app<TAB>title"
+  if [[ -n "${AUTO_PRIVATE_FRONT_CMD:-}" ]]; then
+    bash -c "$AUTO_PRIVATE_FRONT_CMD"
+    return
+  fi
+  # Needs Accessibility permission for the app running this; without it the
+  # title comes back empty and only app names can match.
+  osascript <<'OSA' 2>/dev/null
+tell application "System Events"
+  set p to first application process whose frontmost is true
+  set t to ""
+  try
+    set t to name of front window of p
+  end try
+  return (name of p) & tab & t
+end tell
+OSA
+}
+
+# listed APP TITLE: succeeds when the app or the title is on a list.
+listed() {
+  local app="$1" title="$2" line
+  while IFS= read -r line; do
+    [[ -n "$app" && "$(printf '%s' "$app" | tr '[:upper:]' '[:lower:]')" == "$(printf '%s' "$line" | tr '[:upper:]' '[:lower:]')" ]] && return 0
+  done < <(list_lines "$CONFIG_DIR/apps.txt")
+  while IFS= read -r line; do
+    [[ -n "$title" ]] && printf '%s' "$title" | grep -Eiq -e "$line" && return 0
+  done < <(list_lines "$CONFIG_DIR/titles.txt")
+  return 1
+}
+
+is_private() { [[ "$1" == *Private* ]]; }
+
+obs_get() { local c; c=$(conf_value get_scene); [[ -n "$c" ]] && bash -c "$c" 2>/dev/null | head -1; }
+obs_set() { local c; c=$(conf_value set_scene); [[ -n "$c" ]] && bash -c "$c" "$c" "$1" >/dev/null 2>&1; }
+
+# ---------- watcher -----------------------------------------------------------
+
+run() {
+  mkdir -p "$STATE_DIR"
+  if [[ -z "$(conf_value get_scene)" || -z "$(conf_value set_scene)" ]]; then
+    echo "auto-private: get_scene and set_scene are not set in $CONFIG_DIR/commands.conf" >&2
+    return 1
+  fi
+  local saved="" override=0 ticks=0 front app title current
+  # On exit, undo only our own switch.
+  finish() {
+    if [[ -n "$saved" ]]; then
+      current=$(obs_get)
+      [[ "$current" == "$PRIVATE_SCENE" ]] && obs_set "$saved" && log "stopped: back to $saved"
+    fi
+    exit 0
+  }
+  trap finish TERM INT HUP
+  log "watcher started (pid $$)"
+  while :; do
+    front=$(front_window) || front=""
+    if [[ -n "$front" ]]; then
+      app="${front%%$'\t'*}"
+      title=""
+      [[ "$front" == *$'\t'* ]] && title="${front#*$'\t'}"
+      current=$(obs_get)
+      if [[ -n "$current" ]]; then
+        if listed "$app" "$title"; then
+          if [[ -z "$saved" && "$override" == 0 ]]; then
+            if is_private "$current"; then
+              override=1   # the captain is already on a Private scene; leave it
+            else
+              if obs_set "$PRIVATE_SCENE"; then
+                saved="$current"
+                log "listed window in front: $current -> $PRIVATE_SCENE"
+              else
+                log "could not switch to $PRIVATE_SCENE"
+              fi
+            fi
+          elif [[ -n "$saved" && "$current" != "$PRIVATE_SCENE" ]]; then
+            saved=""; override=1   # the captain picked a scene; stop managing
+            log "scene changed by hand to $current; leaving it"
+          fi
+        else
+          override=0
+          if [[ -n "$saved" ]]; then
+            if [[ "$current" == "$PRIVATE_SCENE" ]]; then
+              if obs_set "$saved"; then
+                log "nothing listed in front: $PRIVATE_SCENE -> $saved"
+                saved=""
+              else
+                log "could not return to $saved"
+              fi
+            else
+              saved=""
+            fi
+          fi
+        fi
+      fi
+    fi
+    ticks=$((ticks + 1))
+    [[ -n "${AUTO_PRIVATE_ONCE:-}" && "$ticks" -ge "$AUTO_PRIVATE_ONCE" ]] && { finish; }
+    sleep "$INTERVAL" & wait $!
+  done
+}
+
+watcher_pid() {
+  local pid
+  [[ -f "$PIDFILE" ]] || return 1
+  pid=$(cat "$PIDFILE")
+  [[ -n "$pid" ]] && ps -o command= -p "$pid" 2>/dev/null | grep -q 'auto-private' && echo "$pid"
+}
+
+start() {
+  mkdir -p "$STATE_DIR"
+  if watcher_pid >/dev/null; then
+    echo "auto-private already running (pid $(watcher_pid))"
+    return 0
+  fi
+  if [[ ! -f "$CONFIG_DIR/apps.txt" && ! -f "$CONFIG_DIR/titles.txt" ]]; then
+    echo "auto-private: no lists in $CONFIG_DIR; copy scripts/auto-private.d/ there and edit." >&2
+    return 1
+  fi
+  nohup "$SELF" run >/dev/null 2>>"$LOG" &
+  echo $! > "$PIDFILE"
+  sleep 0.3
+  if watcher_pid >/dev/null; then
+    echo "auto-private started (pid $(watcher_pid))"
+  else
+    rm -f "$PIDFILE"
+    echo "auto-private failed to start; see $LOG" >&2
+    return 1
+  fi
+}
+
+stop() {
+  local pid i
+  if pid=$(watcher_pid); then
+    kill "$pid" 2>/dev/null
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.3
+    done
+    kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+    echo "auto-private stopped"
+  else
+    echo "auto-private not running"
+  fi
+  rm -f "$PIDFILE"
+}
+
+status() {
+  local pid
+  if pid=$(watcher_pid); then echo "auto-private: running (pid $pid)"; else echo "auto-private: stopped"; fi
+}
+
+check() {
+  local front app title
+  front=$(front_window) || front=""
+  app="${front%%$'\t'*}"; title=""
+  [[ "$front" == *$'\t'* ]] && title="${front#*$'\t'}"
+  echo "front app: ${app:-?}"
+  if listed "$app" "$title"; then echo "match: yes, would switch to $PRIVATE_SCENE"; else echo "match: no"; fi
+}
+
+[[ $# -eq 1 ]] || usage
+case "$1" in
+  start)  start ;;
+  stop)   stop ;;
+  status) status ;;
+  run)    run ;;
+  check)  check ;;
+  *)      usage ;;
+esac

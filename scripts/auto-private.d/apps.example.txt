@@ -1,0 +1,6 @@
+# One app name per line, matched exactly (case-insensitive) against the front app.
+# Made-up names; copy to ~/.config/obs-auto-private/apps.txt and use your own.
+Example Mail
+Example Passwords
+Example Messages
+Example Bank App

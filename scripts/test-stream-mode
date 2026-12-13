@@ -21,6 +21,14 @@ export STREAM_MODE_STATE_DIR="$T/state" STREAM_MODE_CONFIG="$T/services.tsv"
 export STREAM_MODE_LAUNCHCTL="$T/launchctl" STREAM_MODE_CREW_LABEL=test.crew
 export STREAM_MODE_TASK_PATTERN='sleep 7302' STREAM_MODE_BOOTOUT_WAIT=10
 export FAKE_LOADED="$T/loaded"
+# Screen privacy: real auto-private with a fake front window and a fake OBS.
+export AUTO_PRIVATE_CONFIG_DIR="$T/ap-config" AUTO_PRIVATE_STATE_DIR="$T/ap-state" AUTO_PRIVATE_INTERVAL=0.1
+export AUTO_PRIVATE_FRONT_CMD="printf 'Editor\tnotes\n'"
+mkdir -p "$AUTO_PRIVATE_CONFIG_DIR"
+echo "Example Mail" > "$AUTO_PRIVATE_CONFIG_DIR/apps.txt"
+printf 'get_scene=cat %s/scene\nset_scene=echo "$1" > %s/scene\n' "$T" "$T" > "$AUTO_PRIVATE_CONFIG_DIR/commands.conf"
+echo "Main" > "$T/scene"
+export STREAM_MODE_PII_START="echo started > $T/pii" STREAM_MODE_PII_STOP="rm -f $T/pii" STREAM_MODE_PII_DIAG="test -f $T/pii"
 
 # Stand-in launchd. FAKE_DIE_ON=label kills the caller right after that bootout
 # (an interrupted `on`); FAKE_SLOW=label makes that bootout take 2 seconds to land.
@@ -90,14 +98,24 @@ check "on stopped both crew places, db, poller" '! loaded test.crew && ! loaded 
 check "on left kept and unlisted services" 'loaded test.enc && loaded test.unlisted'
 check "on skipped the already stopped one" 'grep -q "skip test.stopped" "$T/on.out"'
 check "saved list is exactly what it stopped" '[[ "$(grep -v "^#" $PAUSED | grep -v ^proc | cut -f1,2 | sort | tr "\t\n" ": ")" == "crew:test.crew crew:test.crew2 svc:test.db svc:test.poller " ]]'
+check "on started the PII daemon, checked it, and started the watcher" '[[ -f "$T/pii" ]] && grep -q "pii diag ok" "$T/on.out" && "$HERE/auto-private" status | grep -q "running"'
 check "watcher frozen" '[[ "$(wstate)" == T* ]]'
 PATH="$T/bin:$PATH" "$SM" status --net > "$T/status.out" 2>&1
 check "status says ON, flags unlisted, hides kept" 'grep -q "mode: ON" "$T/status.out" && grep -q "test.unlisted" "$T/status.out" && ! grep -q "test.enc" "$T/status.out"'
 check "status --net reports the upload figure" 'grep -q "upload 50.0 Mbps" "$T/status.out"'
 
-"$SM" off >/dev/null 2>&1; rc=$?
+"$SM" off >"$T/off.out" 2>&1; rc=$?
+check "off stopped the watcher and the PII daemon" '"$HERE/auto-private" status | grep -q stopped && [[ ! -f "$T/pii" ]]'
 check "off restores exactly the stopped set" '[[ $rc -eq 0 ]] && [[ "$(snapshot)" == "$BEFORE" ]] && ! loaded test.stopped'
 check "watcher continued and state cleared" '[[ "$(wstate)" != T* ]] && [[ ! -f $PAUSED ]]'
+# off must stop a leftover watcher even when stream mode is already off
+"$HERE/auto-private" start >/dev/null 2>&1; echo started > "$T/pii"
+"$SM" off >/dev/null 2>&1
+check "off stops a leftover watcher and daemon when mode is already off" '"$HERE/auto-private" status | grep -q stopped && [[ ! -f "$T/pii" ]]'
+# daemon that fails its diag makes on fail loudly
+STREAM_MODE_PII_DIAG=false "$SM" on >"$T/diag.out" 2>&1; rc=$?
+check "on fails when pii diag fails" '[[ $rc -ne 0 ]] && grep -q "FAILED pii diag" "$T/diag.out"'
+"$SM" off >/dev/null 2>&1
 "$SM" off 2>&1 | grep -q "already off"; check "off twice is safe" '[[ ${PIPESTATUS[1]} -eq 0 ]]'
 
 # reading: forward window; rows in system-monitor's real format, E-cores first

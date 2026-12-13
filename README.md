@@ -93,6 +93,18 @@ stream-mode reading [--minutes N]  # busy cores, P/E split, process starts a sec
 - `scripts/test-stream-mode` runs `on`/`off`/`reading` against a stand-in
   `launchctl`.
 
+### `auto-private` — Switch to Private When a Sensitive Window Is in Front
+
+`stream-mode on` starts it and `stream-mode off` stops it (`auto-private start|stop|status|run|check` also work alone).
+While a listed app or window title is in front, it switches OBS to `[1080p] Screen + Side (Private)`, then returns to the scene it left.
+It never leaves a Private scene you chose, and never overrides a scene you pick while a listed window is up.
+Stopping it puts the earlier scene back only if it set Private.
+
+- The real lists are private and live only on the MacBook in `~/.config/obs-auto-private/`: `apps.txt` (exact app names), `titles.txt` (regexes for window titles) and `commands.conf` (`get_scene=` and `set_scene=` commands for OBS). `scripts/auto-private.d/` holds examples with made-up names.
+- Reading the front window title needs Accessibility permission for the app that runs it; without it only app names match.
+- `stream-mode` also runs the PII mask daemon from the commands in `STREAM_MODE_PII_START`, `STREAM_MODE_PII_STOP` and `STREAM_MODE_PII_DIAG`; unset ones are skipped. They are not set in the repo; the MacBook's own values are still to be added.
+- `scripts/test-auto-private` runs it against a fake front window and a fake OBS.
+
 ### `feed-doctor` — Rowing Overlay Triage
 
 Pinpoints a frozen rowing-metrics overlay in seconds by walking the live

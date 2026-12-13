@@ -1,0 +1,5 @@
+# One extended regex per line, matched against the front window title.
+# Made-up examples for browser tabs.
+Example Bank - Sign in
+example-mail\.test
+Example Vault

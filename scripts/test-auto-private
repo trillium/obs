@@ -1,0 +1,76 @@
+#!/bin/bash
+# Behavior test for auto-private with a fake front window and a fake OBS (a file
+# holding the current scene). Checks: switch to Private within 1 s and back; a
+# title match; a Private scene the captain chose is never left; a scene the
+# captain picks mid-window is not overridden; stopping puts the scene back only
+# if the watcher set Private; start refuses without lists.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+T="$(mktemp -d)"
+trap 'AUTO_PRIVATE_STATE_DIR="$T/state" "$HERE/auto-private" stop >/dev/null 2>&1; rm -rf "$T"' EXIT
+export AUTO_PRIVATE_CONFIG_DIR="$T/config" AUTO_PRIVATE_STATE_DIR="$T/state" AUTO_PRIVATE_INTERVAL=0.1
+export AUTO_PRIVATE_FRONT_CMD="cat $T/front"
+AP="$HERE/auto-private"
+PRIV='[1080p] Screen + Side (Private)'
+mkdir -p "$AUTO_PRIVATE_CONFIG_DIR"
+printf '# made-up\nExample Mail\nexample passwords\n' > "$AUTO_PRIVATE_CONFIG_DIR/apps.txt"
+printf 'Example Bank - Sign in\n' > "$AUTO_PRIVATE_CONFIG_DIR/titles.txt"
+printf 'get_scene=cat %s/scene\nset_scene=echo "$1" > %s/scene\n' "$T" "$T" > "$AUTO_PRIVATE_CONFIG_DIR/commands.conf"
+front() { printf '%s\t%s\n' "$1" "$2" > "$T/front"; }
+scene() { cat "$T/scene"; }
+# wait_scene NAME: seconds (to 0.1) until the scene is NAME, or empty after 3 s
+wait_scene() {
+  local i
+  for i in $(seq 1 30); do [[ "$(scene)" == "$1" ]] && { echo "0.$((i / 1)) "; return 0; }; sleep 0.1; done
+  return 1
+}
+fail=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+
+# no lists, no start
+AUTO_PRIVATE_CONFIG_DIR="$T/none" "$AP" start >/dev/null 2>&1; rc=$?
+check "start refuses without lists" '[[ $rc -ne 0 ]] && "$AP" status | grep -q stopped'
+
+echo "Main" > "$T/scene"; front Editor notes
+"$AP" start >/dev/null 2>&1
+check "start runs the watcher" '"$AP" status | grep -q running'
+sleep 0.4
+check "unlisted app leaves the scene alone" '[[ "$(scene)" == Main ]]'
+
+s=$(date +%s.%N); front "Example Mail" "Inbox"
+wait_scene "$PRIV" >/dev/null; e=$(date +%s.%N)
+check "listed app switches to Private within 1 s" '[[ "$(scene)" == "$PRIV" ]] && awk -v s=$s -v e=$e "BEGIN{exit !(e-s<1)}"'
+s=$(date +%s.%N); front Editor notes
+wait_scene Main >/dev/null; e=$(date +%s.%N)
+check "leaving the listed app returns to the earlier scene within 1 s" '[[ "$(scene)" == Main ]] && awk -v s=$s -v e=$e "BEGIN{exit !(e-s<1)}"'
+
+front "Browser" "Example Bank - Sign in - Tab"; wait_scene "$PRIV" >/dev/null
+check "a listed window title switches too" '[[ "$(scene)" == "$PRIV" ]]'
+front Editor notes; wait_scene Main >/dev/null
+
+# a Private scene the captain chose is never left
+echo "$PRIV" > "$T/scene"; front "Example Mail" Inbox; sleep 0.5; front Editor notes; sleep 0.5
+check "a Private scene chosen by hand stays" '[[ "$(scene)" == "$PRIV" ]]'
+
+# another Private scene (No Cam) is not swapped for the default one
+echo "[1080p] Screen + Side (Private, No Cam)" > "$T/scene"; front "Example Mail" Inbox; sleep 0.5
+check "a different Private scene chosen by hand is not swapped" '[[ "$(scene)" == "[1080p] Screen + Side (Private, No Cam)" ]]'
+front Editor notes; sleep 0.3
+
+# a scene picked by hand while a listed window is up is not overridden
+echo "Main" > "$T/scene"; front Editor notes; sleep 0.4
+front "Example Mail" Inbox; wait_scene "$PRIV" >/dev/null
+echo "Camera only" > "$T/scene"; sleep 0.6
+check "a scene picked by hand during a listed window is kept" '[[ "$(scene)" == "Camera only" ]]'
+front Editor notes; sleep 0.5
+check "and not changed when the window goes" '[[ "$(scene)" == "Camera only" ]]'
+
+# stop while Private was set by the watcher: scene goes back
+echo "Main" > "$T/scene"; front "Example Passwords" ""; wait_scene "$PRIV" >/dev/null
+"$AP" stop >/dev/null 2>&1
+check "stop puts the earlier scene back" '[[ "$(scene)" == Main ]] && "$AP" status | grep -q stopped'
+# stop leaves a scene the watcher did not set
+echo "Main" > "$T/scene"; front Editor notes; "$AP" start >/dev/null 2>&1; sleep 0.3
+echo "Chosen" > "$T/scene"; "$AP" stop >/dev/null 2>&1
+check "stop leaves a scene it did not set" '[[ "$(scene)" == Chosen ]]'
+exit $fail
