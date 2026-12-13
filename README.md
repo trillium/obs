@@ -31,6 +31,10 @@ Setup files and an importer for Firebot's follow/raid alerts, `!socials`, `!comm
 
 A Lua script that toggles a 2x zoom on the screen capture, following the cursor inside the 1440x810 screen box, plus the Move transition setup. Named hotkey `obs_zoom_to_cursor.toggle` (Control+Option+Z); Talon can trigger it with obs-websocket `TriggerHotkeyByName`. See [scripts/obs-zoom/README.md](scripts/obs-zoom/README.md).
 
+### `vertical-clips` — 60 s Vertical Clips with Aitum Vertical
+
+Install and rollback tools, a clip check and a soak check for saving the last 60 seconds as a 1080x1920 clip (webcam on top, screen below; the vertical canvas is never streamed). The MacBook install is still to do. See [scripts/vertical-clips/README.md](scripts/vertical-clips/README.md), which also names the clip hotkey and the request for talon-commands.
+
 ### `scene-token` — Keep the StreamElements Token out of Git
 
 A git filter that stores the StreamElements overlay URL in `scenes/*.json`

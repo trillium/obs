@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Install or remove the Aitum Vertical plugin on the MacBook's OBS, with a backup.
+
+    install-aitum-vertical install  --plugin PATH/aitum-vertical.plugin --confirmed-offline [--dry-run] [--lock-held]
+    install-aitum-vertical rollback --backup DIR --confirmed-offline [--lock-held]
+
+Only when the channel is offline and OBS is quit. Takes the shared stream-edit
+lock (~/.local/state/stream-edits.lock, a directory made with mkdir) unless
+--lock-held says the session already holds it. `install` copies the OBS
+settings folder (without logs, crashes and browser caches) to
+~/Library/Application Support/obs-studio-backups/aitum-vertical-<time>, then
+copies the .plugin bundle into OBS's plugins folder. `rollback` removes that
+bundle and puts the backed-up settings back; run it if OBS crashes.
+Test overrides: OBS_DIR, BACKUP_ROOT, STREAM_EDIT_LOCK, OBS_PROCESS_NAME.
+"""
+import argparse, json, os, shutil, subprocess, sys, time
+
+HOME = os.path.expanduser("~")
+OBS_DIR = os.environ.get("OBS_DIR", os.path.join(HOME, "Library/Application Support/obs-studio"))
+BACKUP_ROOT = os.environ.get("BACKUP_ROOT", os.path.join(HOME, "Library/Application Support/obs-studio-backups"))
+LOCK = os.environ.get("STREAM_EDIT_LOCK", os.path.join(HOME, ".local/state/stream-edits.lock"))
+PROC = os.environ.get("OBS_PROCESS_NAME", "OBS")
+SKIP = {"logs", "crashes", "updates", "cache"}
+SKIP_PLUGIN_CONFIG = {"obs-browser"}
+
+
+def die(msg):
+    sys.exit("install-aitum-vertical: " + msg)
+
+
+def obs_running():
+    return subprocess.run(["pgrep", "-x", PROC], capture_output=True).returncode == 0
+
+
+def take_lock():
+    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    try:
+        os.mkdir(LOCK)
+    except FileExistsError:
+        die(f"the stream-edit lock {LOCK} is held; wait for the other edit to finish")
+
+
+def backup_settings(dest):
+    def ignore(d, names):
+        if d == OBS_DIR:
+            return [n for n in names if n in SKIP]
+        if d == os.path.join(OBS_DIR, "plugin_config"):
+            return [n for n in names if n in SKIP_PLUGIN_CONFIG]
+        return []
+    shutil.copytree(OBS_DIR, dest, ignore=ignore, symlinks=True)
+
+
+def do_install(a):
+    plugin = a.plugin.rstrip("/")
+    if not (os.path.isdir(plugin) and plugin.endswith(".plugin")):
+        die("--plugin must be an unpacked .plugin bundle (OBS on macOS loads only .plugin bundles)")
+    name = os.path.basename(plugin)
+    target = os.path.join(OBS_DIR, "plugins", name)
+    if a.dry_run:
+        print(f"would back up {OBS_DIR} to {BACKUP_ROOT}/aitum-vertical-<time>")
+        print(f"would copy {plugin} to {target}")
+        return
+    dest = os.path.join(BACKUP_ROOT, "aitum-vertical-" + time.strftime("%Y%m%d-%H%M%S"))
+    backup_settings(dest)
+    with open(os.path.join(dest, "install-manifest.json"), "w") as f:
+        json.dump({"plugin": name, "obs_dir": OBS_DIR, "had_plugin": os.path.exists(target)}, f)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    if os.path.exists(target):
+        shutil.rmtree(target)
+    shutil.copytree(plugin, target, symlinks=True)
+    print(f"backup: {dest}\ninstalled: {target}")
+
+
+def do_rollback(a):
+    man_path = os.path.join(a.backup, "install-manifest.json")
+    if not os.path.isfile(man_path):
+        die("--backup is not a backup made by this script (no install-manifest.json)")
+    man = json.load(open(man_path))
+    plugin = os.path.join(OBS_DIR, "plugins", man["plugin"])
+    if os.path.exists(plugin):
+        shutil.rmtree(plugin)
+    for item in os.listdir(a.backup):
+        if item == "install-manifest.json":
+            continue
+        src, dst = os.path.join(a.backup, item), os.path.join(OBS_DIR, item)
+        if item == "plugin_config":
+            # keep the browser cache that the backup skipped
+            for sub in os.listdir(src):
+                s, d = os.path.join(src, sub), os.path.join(dst, sub)
+                if os.path.isdir(d) and not os.path.islink(d):
+                    shutil.rmtree(d)
+                elif os.path.lexists(d):
+                    os.remove(d)
+                os.makedirs(dst, exist_ok=True)
+                (shutil.copytree if os.path.isdir(s) else shutil.copy2)(s, d, **({"symlinks": True} if os.path.isdir(s) else {}))
+            continue
+        if os.path.isdir(dst) and not os.path.islink(dst):
+            shutil.rmtree(dst)
+        elif os.path.lexists(dst):
+            os.remove(dst)
+        (shutil.copytree if os.path.isdir(src) else shutil.copy2)(src, dst, **({"symlinks": True} if os.path.isdir(src) else {}))
+    print("removed plugin and restored settings from " + a.backup)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    i = sub.add_parser("install")
+    i.add_argument("--plugin", required=True)
+    i.add_argument("--dry-run", action="store_true")
+    r = sub.add_parser("rollback")
+    r.add_argument("--backup", required=True)
+    for p in (i, r):
+        p.add_argument("--confirmed-offline", action="store_true")
+        p.add_argument("--lock-held", action="store_true")
+    a = ap.parse_args()
+    if not a.confirmed_offline:
+        die("refusing without --confirmed-offline: check the channel is offline and OBS is not recording first")
+    if obs_running():
+        die("OBS is running; quit it first (it rewrites its settings on exit)")
+    held = False
+    if not (a.lock_held or (a.cmd == "install" and a.dry_run)):
+        take_lock()
+        held = True
+    try:
+        (do_install if a.cmd == "install" else do_rollback)(a)
+    finally:
+        if held:
+            os.rmdir(LOCK)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Check that a saved vertical clip plays at 1080x1920 and holds the last N seconds.
+
+    check-clip CLIP.mp4 [--seconds 60] [--tolerance 5]
+
+Exit 0 when the first video stream is 1080x1920, the whole file decodes without
+errors and its length is within --tolerance seconds of --seconds. A backtrack
+saves what the buffer holds, so the length lands a little off the setting.
+"""
+import argparse, json, subprocess, sys
+
+
+def probe(path):
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "stream=width,height:format=duration", "-of", "json", path],
+        capture_output=True, text=True)
+    if out.returncode != 0:
+        raise ValueError("ffprobe could not read the file: " + out.stderr.strip())
+    data = json.loads(out.stdout)
+    if not data.get("streams"):
+        raise ValueError("no video stream")
+    s = data["streams"][0]
+    return s["width"], s["height"], float(data["format"]["duration"])
+
+
+def check(path, seconds=60, tolerance=5):
+    problems = []
+    try:
+        w, h, dur = probe(path)
+    except (ValueError, KeyError) as e:
+        return [str(e)]
+    if (w, h) != (1080, 1920):
+        problems.append(f"size is {w}x{h}, expected 1080x1920")
+    if abs(dur - seconds) > tolerance:
+        problems.append(f"length is {dur:.1f} s, expected {seconds} s +/- {tolerance}")
+    dec = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "null", "-"],
+                         capture_output=True, text=True)
+    if dec.returncode != 0 or dec.stderr.strip():
+        err = dec.stderr.strip().splitlines()
+        problems.append("decode errors: " + err[0] if err else "decode failed")
+    return problems
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("clip")
+    ap.add_argument("--seconds", type=float, default=60)
+    ap.add_argument("--tolerance", type=float, default=5)
+    a = ap.parse_args()
+    problems = check(a.clip, a.seconds, a.tolerance)
+    if problems:
+        print("FAIL " + a.clip)
+        for p in problems:
+            print("  - " + p)
+        sys.exit(1)
+    print("OK " + a.clip)
+
+
+if __name__ == "__main__":
+    main()

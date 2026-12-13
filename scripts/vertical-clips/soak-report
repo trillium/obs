@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Judge a local-recording soak: no crash, 0 lagged frames, under one extra CPU core.
+
+    soak-report --log OBS.log --cpu-samples FILE --baseline-cpu PERCENT [--crash-dir DIR --since EPOCH]
+
+--log          the OBS log of the session, read after the recording stopped (OBS
+               writes the frame counts when an output stops).
+--cpu-samples  one OBS CPU reading per line in percent of one core, as `ps -o %cpu=`
+               prints it (100 = one full core).
+--baseline-cpu the same reading's mean with the backtrack off, same scene.
+--crash-dir    folder of crash reports (~/Library/Logs/DiagnosticReports); any OBS
+               report with a modified time at or after --since fails the soak.
+
+Exit 0 only when every check passes. Missing frame counts fail: a log without
+them means the recording never stopped cleanly.
+"""
+import argparse, os, re, sys
+
+LAGGED = re.compile(r"lagged frames[^:\n]*:\s*(\d+)\s*/\s*(\d+)", re.I)
+SKIPPED = re.compile(r"skipped frames due to encoding lag:\s*(\d+)\s*/\s*(\d+)", re.I)
+
+
+def frame_problems(text):
+    problems = []
+    for name, rx in (("lagged", LAGGED), ("skipped", SKIPPED)):
+        found = rx.findall(text)
+        if not found:
+            problems.append(f"no {name}-frame count in the log (recording did not stop cleanly?)")
+        for n, total in found:
+            if int(n) != 0:
+                problems.append(f"{n} {name} frames of {total}")
+    return problems
+
+
+def cpu_problems(samples, baseline, budget=100.0):
+    vals = [float(x) for x in samples.split() if x]
+    if not vals:
+        return ["no CPU samples"]
+    delta = sum(vals) / len(vals) - baseline
+    if delta >= budget:
+        return [f"extra CPU is {delta:.0f}% of one core, budget is under {budget:.0f}%"]
+    return []
+
+
+def crash_problems(crash_dir, since):
+    out = []
+    if crash_dir and os.path.isdir(crash_dir):
+        for n in sorted(os.listdir(crash_dir)):
+            p = os.path.join(crash_dir, n)
+            if n.startswith("OBS") and n.endswith((".ips", ".crash")) and os.path.getmtime(p) >= since:
+                out.append("crash report " + n)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--log", required=True)
+    ap.add_argument("--cpu-samples", required=True)
+    ap.add_argument("--baseline-cpu", type=float, required=True)
+    ap.add_argument("--crash-dir")
+    ap.add_argument("--since", type=float, default=0)
+    a = ap.parse_args()
+    problems = frame_problems(open(a.log, encoding="utf-8", errors="replace").read())
+    problems += cpu_problems(open(a.cpu_samples).read(), a.baseline_cpu)
+    problems += crash_problems(a.crash_dir, a.since)
+    if problems:
+        print("FAIL")
+        for p in problems:
+            print("  - " + p)
+        sys.exit(1)
+    print("OK: no crash, 0 lagged frames, extra CPU under one core")
+
+
+if __name__ == "__main__":
+    main()
