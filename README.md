@@ -172,6 +172,18 @@ Live inventory: instance `Stream 1080p`, widget `Side Panel Chat`
 (`firebot:chat`, compact, badges, 25s auto-remove) → OBS source
 `Firebot Stream Overlay` in `[1080p] Screen + Side`.
 
+## MacBook OBS setup (OBS 32.2.1, Live Stream profile)
+
+Kept state after the OBS health fixes. Keys and token-bearing URLs are never written here.
+
+- **Outputs:** the Aitum Multistream YouTube output lives in the `Live Stream` profile (not `Untitled`). Twitch is the profile's own service, so there is no second Twitch output in Aitum. Confirm YouTube starts and stops together with Twitch on the next real stream.
+- **Encoder:** Advanced output mode, Apple VT H264 Hardware (`com.apple.videotoolbox.videoencoder.ave.avc`), CBR 6000 kbps, 2 s keyframe setting (recordings show about 1.9 s), 1280x720 at 30 fps, `streamEncoder.json` in the profile folder. Local recordings use the stream encoder. A 10-minute check against x264 (same scene) showed OBS CPU of about 33% of one core with VT against about 58% with x264, no skipped frames in either, and small text equally legible, so VT stays.
+- **Private scenes:** both `[1080p] Screen + Side (Private)` and `[1080p] Screen + Side (Private, No Cam)` show the screen only through the `Screen Pixel Pipe` scene (a pixelate filter).
+- **Plugins:** one copy of the PII mask plugin, `pii-mask-filter.plugin`. OBS on macOS loads only `.plugin` bundles, and a second `.bundle` copy caused a duplicate-registration warning, so it was removed.
+- **Mic:** `RØDE Connect Stream` (the RØDE Connect app's Stream mix, carrying the RØDE Wireless GO II, 48000 Hz) is the only mic, used by `RodeConnect_intended_mic_input` in every main scene. The Jabra Mic source and the `[1080p] Screen Share (Jabra)` scene were removed; the Jabra's 16 kHz Bluetooth headset caused every reconnect seen in the logs.
+- **System audio:** `[1080p] Screen + Side` takes browser audio only through the app captures `AudioCaptureChrome`, `AudioCaptureChromeBeta` and `AudioCaptureFirefox` (the Firefox one is switched off in that scene). The whole-system `System audio capture` item was removed; that source was already muted, so this changes no sound and keeps a future unmute from doubling the app captures.
+- **Known issue (not fixed here):** the source `Display Capture (NO PII MASK)` fails to create when OBS starts (the log says `Failed to create source`). It is the screen in `[1080p] Screen + Side`, `Screen Share`, `Screen + Side (Muted)` and, through `Screen Pixel Pipe`, both Private scenes, so every screen scene is blank until it is fixed. OBS keeps a source that failed to create empty, so changing its display while OBS runs does not help. Connect the display it points at and restart OBS, or re-point the source with OBS quit.
+
 ## Pre-Stream Checklist
 
 See [PRE-STREAM.md](PRE-STREAM.md).
