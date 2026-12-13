@@ -1,6 +1,6 @@
 // Intent: the on-screen captions drop what Talon ran as a command within 2 s
 // of the caption, show at most two lines, and let a line go 5 s after its
-// last update. History lines use the v2 schema Talon writes to
+// last update. History lines use the v1 and v2 schemas Talon writes to
 // command_history.jsonl (the repeat line is copied from a real recording).
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -126,10 +126,12 @@ test("repeat and reverse records, and an unreadable line, hide nothing", () => {
 		h.map((c) => c.kind),
 		["repeat", "reverse", "reverse"],
 	);
+	const REPEAT_AT = commandTime("2026-12-12T18:03:29.777426");
 	assert.equal(
-		dropTalonCommands("go back user pondering enable", [T], h),
-		"go back user pondering enable",
+		dropTalonCommands("user pondering enable", [REPEAT_AT], h),
+		"user pondering enable",
 	);
+	assert.equal(dropTalonCommands("go back", [T], h), "go back");
 });
 
 function feed(texts: [string, number][]): CaptionState {
@@ -153,10 +155,7 @@ test("a growing sentence replaces its line and a third sentence pushes out the f
 		["second sentence", 1000],
 		["third sentence", 2000],
 	]);
-	assert.deepEqual(
-		three.lines.map((l) => l.text),
-		["second sentence", "third sentence"],
-	);
+	assert.deepEqual(shown(three, []), ["second sentence", "third sentence"]);
 });
 
 test("a command stays out of a sentence that keeps growing past 2 s", () => {
@@ -182,10 +181,11 @@ test("a caption shown before Talon's history line arrives is removed once it doe
 test("a line made only of a command takes no place on screen", () => {
 	const h = history(voiceLine("save file", RAN));
 	const s = feed([
+		["first sentence", T - 3000],
 		["save file", T],
 		["so that is done", T + 4000],
 	]);
-	assert.deepEqual(shown(s, h), ["so that is done"]);
+	assert.deepEqual(shown(s, h), ["first sentence", "so that is done"]);
 });
 
 test("a line goes 5 s after its last update, not its first", () => {

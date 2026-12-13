@@ -169,10 +169,14 @@ export function addCaption(
 	const lines = sameLine
 		? [...state.lines.slice(0, -1), line]
 		: [...state.lines, line];
-	return { lines: lines.slice(-MAX_LINES) };
+	return { lines };
 }
 
-/** What to show now: each line minus Talon commands, lines left empty removed. */
+/**
+ * What to show now: each line minus Talon commands, lines left empty removed,
+ * then the newest two. The cut comes last so a hidden command line never
+ * takes a place from a sentence that is shown.
+ */
 export function visibleLines(
 	state: CaptionState,
 	history: readonly CommandSummary[],
@@ -182,7 +186,8 @@ export function visibleLines(
 			text: dropTalonCommands(l.text, l.stamps, history),
 			at: l.at,
 		}))
-		.filter((l) => l.text !== "");
+		.filter((l) => l.text !== "")
+		.slice(-MAX_LINES);
 }
 
 export function expireCaptions(state: CaptionState, now: number): CaptionState {
