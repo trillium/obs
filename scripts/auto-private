@@ -223,8 +223,11 @@ start() {
   front=$(front_window) || front=""
   split_front "$front"
   if [[ -z "$APP" ]]; then
-    echo "auto-private: cannot read the front window. Grant Automation (System Events) and Accessibility to this terminal or app, and note it does not work from a plain SSH session." >&2
+    echo "auto-private: cannot read the front window. Grant Automation (System Events) to the terminal or app that runs it." >&2
     return 1
+  fi
+  if [[ -z "$TITLE" ]]; then
+    echo "auto-private: warning: read the front app ($APP) but no window title. Without Accessibility for this terminal or app, titles.txt entries never match. A front app with no window also reads this way." >&2
   fi
   nohup "$SELF" run >/dev/null 2>>"$LOG" &
   echo $! > "$PIDFILE"

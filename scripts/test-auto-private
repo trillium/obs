@@ -35,6 +35,10 @@ check "start refuses without lists" '[[ $rc -ne 0 ]] && "$AP" status | grep -q s
 # a front window that cannot be read: start refuses loudly
 AUTO_PRIVATE_FRONT_CMD=false "$AP" start >"$T/noread.out" 2>&1; rc=$?
 check "start refuses when the front window cannot be read" '[[ $rc -ne 0 ]] && grep -q "Automation" "$T/noread.out" && "$AP" status | grep -q stopped'
+# the app reads but no title does (no Accessibility): start warns, and still starts
+AUTO_PRIVATE_FRONT_CMD='printf "Browser\n"' "$AP" start >"$T/notitle.out" 2>&1; rc=$?
+check "start warns when no window title is read" '[[ $rc -eq 0 ]] && grep -q "Accessibility" "$T/notitle.out"'
+"$AP" stop >/dev/null 2>&1
 front "Browser" "Example Bank - Sign in - Tab"
 "$AP" check > "$T/check.out"
 check "check prints the title it read and the match" 'grep -q "front title: Example Bank" "$T/check.out" && grep -q "match: yes" "$T/check.out"'
