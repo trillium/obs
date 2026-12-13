@@ -13,10 +13,11 @@ State: the tools below are built and tested here. The MacBook steps (install, ca
 
 ## Setup on the MacBook (OBS 32.2.1)
 
-1. Confirm the channel is offline. Take the lock (`mkdir ~/.local/state/stream-edits.lock`) and quit OBS. Install: `scripts/vertical-clips/install-aitum-vertical install --plugin <path>/vertical-canvas-macos-universal.pkg --confirmed-offline --lock-held`.
-2. Still with OBS quit and the lock held: `scripts/vertical-clips/install-aitum-vertical configure --confirmed-offline --lock-held`. It writes the canvas settings (1080x1920, 60 s backtrack to `~/Movies/Stream clips`, Control+Option+C, never streamed) and checks them.
-3. Release the lock once configured, start OBS, and in the Aitum Vertical dock put the webcam source on top and the screen capture below (the only click left; OBS keeps layouts in the scene collection).
-4. Run `scripts/vertical-clips/install-aitum-vertical verify` to confirm OBS kept the settings (it rewrites the file on exit).
+1. Confirm the channel is offline. Take the baseline first (check step 3), with the plugin not yet installed. Then take the lock (`mkdir ~/.local/state/stream-edits.lock`; it stays held until step 5), quit OBS and install: `scripts/vertical-clips/install-aitum-vertical install --plugin <path>/vertical-canvas-macos-universal.pkg --confirmed-offline --lock-held`.
+2. Still with OBS quit: `scripts/vertical-clips/install-aitum-vertical configure --confirmed-offline --lock-held`. It writes the canvas settings (1080x1920, 60 s backtrack to `~/Movies/Stream clips`, Control+Option+C, never streamed) and checks them.
+3. Start OBS and open Docks > Vertical and Docks > Vertical Sources (OBS 32 adds plugin docks hidden, and configure skips the plugin's first-run layout). Put the webcam source on top and the screen capture below. This is the only click left.
+4. Quit OBS (Aitum writes `config.json` only on exit), run `scripts/vertical-clips/install-aitum-vertical verify` to confirm OBS kept the settings (it refuses while OBS runs), then start OBS again.
+5. Release the lock: `rmdir ~/.local/state/stream-edits.lock`.
 
 ## For talon-commands
 
@@ -28,5 +29,5 @@ State: the tools below are built and tested here. The MacBook steps (install, ca
 
 1. Save a clip, then `check-clip ~/"Movies/Stream clips/<clip>.mp4"`: 1080x1920 and the last 60 s.
 2. Soak: record locally for 2 hours with the backtrack running. Once a minute append the CPU of OBS plus the Apple VT helper to a file: `ps -axo %cpu=,comm= | awk '/\/OBS$|VTEncoderXPCService/ {s+=$1} END {print s+0}' >> cpu.txt`. Stop the recording, then run `soak-report --log <OBS log> --cpu-samples cpu.txt --baseline-cpu <percent> --since <start epoch>`.
-3. Baseline: the same scene recorded for 10 minutes with the backtrack off, sampled the same way; `--baseline-cpu` is the mean of its readings.
+3. Baseline: before setup step 1 (the backtrack starts with every recording once installed), record the same scene for 10 minutes without the plugin, sampled the same way; `--baseline-cpu` is the mean of its readings.
 4. If OBS crashes (forum reports describe crashes on long OBS 32 sessions): take the lock (`mkdir ~/.local/state/stream-edits.lock`), quit OBS, run `install-aitum-vertical rollback --backup <backup folder> --confirmed-offline --lock-held`, then release it (`rmdir ~/.local/state/stream-edits.lock`) once OBS is back, and report the crash. If it lists changes made since the backup, read them first: add `--allow-revert` only when losing them is acceptable, otherwise remove just the plugin and `plugin_config/vertical-canvas` by hand.

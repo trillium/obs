@@ -243,6 +243,45 @@ class Install(unittest.TestCase):
         put(self.config_path(), json.dumps(cfg))
         self.assertIn("streaming_match_main is on", self.run_cli("verify").stderr)
 
+    def test_rollback_does_not_list_what_the_restore_keeps(self):
+        self.assertEqual(self.run_cli("install", "--plugin", self.plugin, "--confirmed-offline").returncode, 0)
+        bk = os.path.join(self.t, "bk", os.listdir(os.path.join(self.t, "bk"))[0])
+        os.makedirs(os.path.join(self.obs, "plugin_config/other-plugin"))
+        put(os.path.join(self.obs, "plugin_config/other-plugin/c.json"), "{}")
+        put(os.path.join(self.obs, "new-top-level.ini"), "x")
+        r = self.run_cli("rollback", "--backup", bk, "--confirmed-offline")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(self.obs, "plugin_config/other-plugin/c.json")))
+        self.assertTrue(os.path.isfile(os.path.join(self.obs, "new-top-level.ini")))
+
+    def edit_config(self, **keys):
+        self.assertEqual(self.run_cli("configure", "--confirmed-offline").returncode, 0)
+        cfg = json.loads(get(self.config_path()))
+        cfg["canvas"][0].update(keys)
+        put(self.config_path(), json.dumps(cfg))
+        return self.run_cli("verify")
+
+    def test_verify_fails_on_a_top_level_stream_server(self):
+        r = self.edit_config(stream_server="rtmp://x/live")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("a stream_server is set", r.stderr)
+
+    def test_verify_fails_on_another_hotkey_or_folder(self):
+        r = self.edit_config(save_backtrack_hotkey=[{"key": "OBS_KEY_V"}], backtrack_path="/elsewhere")
+        self.assertIn("hotkey is not Control+Option+C", r.stderr)
+        self.assertIn("backtrack_path is '/elsewhere'", r.stderr)
+
+    def test_verify_refuses_while_obs_runs(self):
+        self.assertEqual(self.run_cli("configure", "--confirmed-offline").returncode, 0)
+        p = subprocess.Popen([self.bin, "30"])
+        try:
+            time.sleep(0.3)
+            r = self.run_cli("verify")
+        finally:
+            p.kill(); p.wait()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("OBS is running", r.stderr)
+
     def test_verify_fails_on_wrong_backtrack_or_size(self):
         self.assertEqual(self.run_cli("configure", "--confirmed-offline").returncode, 0)
         cfg = json.loads(get(self.config_path()))

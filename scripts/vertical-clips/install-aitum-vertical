@@ -23,7 +23,7 @@ plugin_config/vertical-canvas/config.json: 1080x1920, 60 s backtrack to
 never streamed and no separate vertical recording. `verify` (read-only) fails
 unless that file shows exactly those settings. The scene layout (webcam on top,
 screen below) stays a click in OBS.
-Test overrides: OBS_DIR, BACKUP_ROOT, STREAM_EDIT_LOCK, OBS_PROCESS_NAME.
+Test overrides: OBS_DIR, BACKUP_ROOT, STREAM_EDIT_LOCK, OBS_PROCESS_NAME, CLIPS_DIR.
 """
 import argparse, filecmp, json, os, shutil, subprocess, sys, tempfile, time
 
@@ -125,8 +125,17 @@ def changes_since_backup(backup, plugin_name):
            os.path.join("plugin_config", "obs-browser")}
     now = files_under(OBS_DIR, SKIP, own)
     then = files_under(backup, SKIP, own) - {"install-manifest.json"}
+    kept = {i for i in os.listdir(backup) if i != "install-manifest.json"}
+    pc = os.path.join(backup, "plugin_config")
+    kept_pc = set(os.listdir(pc)) if os.path.isdir(pc) else set()
+
+    def replaced(rel):
+        top, _, rest = rel.partition(os.sep)
+        if top not in kept:
+            return False
+        return top != "plugin_config" or rest.split(os.sep)[0] in kept_pc
     out = []
-    for rel in sorted(now | then):
+    for rel in sorted(p for p in now | then if replaced(p)):
         cur, old = os.path.join(OBS_DIR, rel), os.path.join(backup, rel)
         if rel in now and rel not in then:
             out.append(("delete (added since the backup)", rel))
@@ -256,6 +265,8 @@ def main():
         p.add_argument("--lock-held", action="store_true")
     a = ap.parse_args()
     if a.cmd == "verify":
+        if obs_running():
+            die("OBS is running; quit it first (Aitum writes config.json only on exit, so a read now proves nothing)")
         problems = verify_config()
         for p in problems:
             print("PROBLEM: " + p, file=sys.stderr)

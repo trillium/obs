@@ -33,7 +33,7 @@ A Lua script that toggles a 2x zoom on the screen capture, following the cursor 
 
 ### `vertical-clips` — 60 s Vertical Clips with Aitum Vertical
 
-Install and rollback tools, a clip check and a soak check for saving the last 60 seconds as a 1080x1920 clip (webcam on top, screen below; the vertical canvas is never streamed). The MacBook install is still to do. See [scripts/vertical-clips/README.md](scripts/vertical-clips/README.md), which also names the clip hotkey and the request for talon-commands.
+Install, rollback, configure and verify tools, a clip check and a soak check for saving the last 60 seconds as a 1080x1920 clip (webcam on top, screen below; the vertical canvas is never streamed). The MacBook install is still to do. See [scripts/vertical-clips/README.md](scripts/vertical-clips/README.md), which also names the clip hotkey and the request for talon-commands.
 
 ### `scene-token` — Keep the StreamElements Token out of Git
 
