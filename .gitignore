@@ -19,3 +19,4 @@ scenes/macbook-pro-scenes.json
 
 # TS build artifacts
 *.tsbuildinfo
+__pycache__/

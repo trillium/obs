@@ -3,32 +3,36 @@
 
     soak-report --log OBS.log --cpu-samples FILE --baseline-cpu PERCENT [--crash-dir DIR --since EPOCH]
 
---log          the OBS log of the session, read after the recording stopped (OBS
-               writes the frame counts when an output stops).
---cpu-samples  one OBS CPU reading per line in percent of one core, as `ps -o %cpu=`
+--log          the OBS log of the session, read after the recording stopped.
+               OBS prints the lagged-frame line only when lagged frames > 0 and
+               the skipped-frame line only when skipped frames > 0, so absence
+               means 0; the stop lines ("Output '...': stopping" and "Total
+               drawn frames") prove the recording ended cleanly.
+--cpu-samples  one reading per line: percent of one core summed over OBS and
+               VTEncoderXPCService (the Apple VT encoder runs there), as `ps`
                prints it (100 = one full core).
---baseline-cpu the same reading's mean with the backtrack off, same scene.
---crash-dir    folder of crash reports (~/Library/Logs/DiagnosticReports); any OBS
-               report with a modified time at or after --since fails the soak.
+--baseline-cpu the mean of the same reading with the backtrack off, same scene.
+--crash-dir    folder of crash reports, default ~/Library/Logs/DiagnosticReports;
+               it must exist. Any OBS report modified at or after --since fails.
 
-Exit 0 only when every check passes. Missing frame counts fail: a log without
-them means the recording never stopped cleanly.
+Exit 0 only when every check passes.
 """
 import argparse, os, re, sys
 
-LAGGED = re.compile(r"lagged frames[^:\n]*:\s*(\d+)\s*/\s*(\d+)", re.I)
-SKIPPED = re.compile(r"skipped frames due to encoding lag:\s*(\d+)\s*/\s*(\d+)", re.I)
+LAGGED = re.compile(r"number of lagged frames due to rendering lag/stalls:\s*(\d+)", re.I)
+SKIPPED = re.compile(r"number of skipped frames due to encoding lag:\s*(\d+)", re.I)
+STOPPING = re.compile(r"Output '[^']*': stopping")
+DRAWN = re.compile(r"Total drawn frames", re.I)
 
 
 def frame_problems(text):
     problems = []
+    if not (STOPPING.search(text) and DRAWN.search(text)):
+        problems.append("no clean recording stop in the log (no 'stopping' and 'Total drawn frames' lines)")
     for name, rx in (("lagged", LAGGED), ("skipped", SKIPPED)):
-        found = rx.findall(text)
-        if not found:
-            problems.append(f"no {name}-frame count in the log (recording did not stop cleanly?)")
-        for n, total in found:
+        for n in rx.findall(text):
             if int(n) != 0:
-                problems.append(f"{n} {name} frames of {total}")
+                problems.append(f"{n} {name} frames")
     return problems
 
 
@@ -43,12 +47,13 @@ def cpu_problems(samples, baseline, budget=100.0):
 
 
 def crash_problems(crash_dir, since):
+    if not os.path.isdir(crash_dir):
+        return [f"crash folder {crash_dir} not found"]
     out = []
-    if crash_dir and os.path.isdir(crash_dir):
-        for n in sorted(os.listdir(crash_dir)):
-            p = os.path.join(crash_dir, n)
-            if n.startswith("OBS") and n.endswith((".ips", ".crash")) and os.path.getmtime(p) >= since:
-                out.append("crash report " + n)
+    for n in sorted(os.listdir(crash_dir)):
+        p = os.path.join(crash_dir, n)
+        if n.startswith("OBS") and n.endswith((".ips", ".crash")) and os.path.getmtime(p) >= since:
+            out.append("crash report " + n)
     return out
 
 
@@ -57,7 +62,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--cpu-samples", required=True)
     ap.add_argument("--baseline-cpu", type=float, required=True)
-    ap.add_argument("--crash-dir")
+    ap.add_argument("--crash-dir", default=os.path.expanduser("~/Library/Logs/DiagnosticReports"))
     ap.add_argument("--since", type=float, default=0)
     a = ap.parse_args()
     problems = frame_problems(open(a.log, encoding="utf-8", errors="replace").read())

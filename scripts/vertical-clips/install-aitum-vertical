@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 """Install or remove the Aitum Vertical plugin on the MacBook's OBS, with a backup.
 
-    install-aitum-vertical install  --plugin PATH/aitum-vertical.plugin --confirmed-offline [--dry-run] [--lock-held]
+    install-aitum-vertical install  --plugin vertical-canvas-macos-universal.pkg --confirmed-offline [--dry-run] [--lock-held]
     install-aitum-vertical rollback --backup DIR --confirmed-offline [--lock-held]
 
 Only when the channel is offline and OBS is quit. Takes the shared stream-edit
 lock (~/.local/state/stream-edits.lock, a directory made with mkdir) unless
---lock-held says the session already holds it. `install` copies the OBS
+--lock-held says the session already holds it (refused when no lock exists).
+--plugin is the release's .pkg, expanded with pkgutil to find
+vertical-canvas.plugin, or an already unpacked .plugin bundle. `install` copies the OBS
 settings folder (without logs, crashes and browser caches) to
 ~/Library/Application Support/obs-studio-backups/aitum-vertical-<time>, then
-copies the .plugin bundle into OBS's plugins folder. `rollback` removes that
+copies the plugin bundle into OBS's plugins folder. `rollback` removes that
 bundle and puts the backed-up settings back; run it if OBS crashes.
 Test overrides: OBS_DIR, BACKUP_ROOT, STREAM_EDIT_LOCK, OBS_PROCESS_NAME.
 """
-import argparse, json, os, shutil, subprocess, sys, time
+import argparse, json, os, shutil, subprocess, sys, tempfile, time
 
 HOME = os.path.expanduser("~")
 OBS_DIR = os.environ.get("OBS_DIR", os.path.join(HOME, "Library/Application Support/obs-studio"))
@@ -50,10 +52,29 @@ def backup_settings(dest):
     shutil.copytree(OBS_DIR, dest, ignore=ignore, symlinks=True)
 
 
+def find_bundle(pkg, tmp):
+    out = os.path.join(tmp, "expanded")
+    r = subprocess.run(["pkgutil", "--expand-full", pkg, out], capture_output=True, text=True)
+    if r.returncode != 0:
+        die("pkgutil could not expand the package: " + r.stderr.strip())
+    for root, dirs, _ in os.walk(out):
+        for d in dirs:
+            if d == "vertical-canvas.plugin":
+                return os.path.join(root, d)
+    die("no vertical-canvas.plugin inside the package")
+
+
 def do_install(a):
-    plugin = a.plugin.rstrip("/")
+    with tempfile.TemporaryDirectory() as tmp:
+        plugin = a.plugin.rstrip("/")
+        if plugin.endswith(".pkg") and os.path.isfile(plugin):
+            plugin = find_bundle(plugin, tmp)
+        install_bundle(a, plugin)
+
+
+def install_bundle(a, plugin):
     if not (os.path.isdir(plugin) and plugin.endswith(".plugin")):
-        die("--plugin must be an unpacked .plugin bundle (OBS on macOS loads only .plugin bundles)")
+        die("--plugin must be the release .pkg or an unpacked .plugin bundle (OBS on macOS loads only .plugin bundles)")
     name = os.path.basename(plugin)
     target = os.path.join(OBS_DIR, "plugins", name)
     if a.dry_run:
@@ -63,7 +84,7 @@ def do_install(a):
     dest = os.path.join(BACKUP_ROOT, "aitum-vertical-" + time.strftime("%Y%m%d-%H%M%S"))
     backup_settings(dest)
     with open(os.path.join(dest, "install-manifest.json"), "w") as f:
-        json.dump({"plugin": name, "obs_dir": OBS_DIR, "had_plugin": os.path.exists(target)}, f)
+        json.dump({"plugin": name, "obs_dir": OBS_DIR}, f)
     os.makedirs(os.path.dirname(target), exist_ok=True)
     if os.path.exists(target):
         shutil.rmtree(target)
@@ -119,6 +140,8 @@ def main():
     if obs_running():
         die("OBS is running; quit it first (it rewrites its settings on exit)")
     held = False
+    if a.lock_held and not os.path.isdir(LOCK):
+        die(f"--lock-held given but {LOCK} does not exist; take the lock first")
     if not (a.lock_held or (a.cmd == "install" and a.dry_run)):
         take_lock()
         held = True

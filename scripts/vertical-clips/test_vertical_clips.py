@@ -3,8 +3,10 @@
 Intent: the task's checks (a saved clip is 1080x1920 and holds 60 s; a soak has
 no crash, 0 lagged frames and under one extra core; the install keeps a backup,
 takes the stream-edit lock, refuses while OBS runs and rolls back cleanly).
-Run: python3 -I -m unittest scripts/vertical-clips/test_vertical_clips.py
+Run: python3 -I scripts/vertical-clips/test_vertical_clips.py
 """
+import sys
+sys.dont_write_bytecode = True  # a .pyc would embed this checkout's absolute path
 import importlib.machinery, importlib.util, os, shutil, subprocess, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -57,35 +59,45 @@ class CheckClip(unittest.TestCase):
         self.assertEqual(len(p), 1)
         self.assertIn("length is 20.0 s", p[0])
 
-    def test_truncated_file_fails(self):
+    def test_corrupt_video_data_fails_decode(self):
+        # Damage the middle of the file; the index at the end still probes fine.
         bad = os.path.join(self.t, "bad.mp4")
         with open(self.good, "rb") as f:
-            data = f.read()
+            data = bytearray(f.read())
+        mid = len(data) // 2
+        data[mid:mid + 4000] = os.urandom(4000)
         with open(bad, "wb") as f:
-            f.write(data[:len(data) // 2])
-        self.assertTrue(self.mod.check(bad))
+            f.write(data)
+        problems = self.mod.check(bad)
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith("decode errors"), problems)
 
 
-LOG_OK = ("Video stopped, number of skipped frames due to encoding lag: 0/216000 (0.0%)\n"
-          "Output 'adv_file_output': Number of lagged frames due to rendering lag/stalls: 0/216000 (0.0%)\n")
+# Wording of OBS 32.2.1's libobs: the lagged and skipped lines appear only when above 0.
+LOG_CLEAN = ("info: Output 'adv_file_output': stopping\n"
+             "info: Output 'adv_file_output': Total frames output: 216000\n"
+             "info: Total drawn frames: 216000\n")
+LOG_LAGGED = LOG_CLEAN + "info: Number of lagged frames due to rendering lag/stalls: 12 (0.0%)\n"
+LOG_SKIPPED = LOG_CLEAN + "info: Video stopped, number of skipped frames due to encoding lag: 3/216000 (0.0%)\n"
 
 
 class SoakReport(unittest.TestCase):
     mod = load("soak-report")
 
-    def test_clean_log_passes(self):
-        self.assertEqual(self.mod.frame_problems(LOG_OK), [])
+    def test_clean_log_without_lag_lines_passes(self):
+        self.assertEqual(self.mod.frame_problems(LOG_CLEAN), [])
 
     def test_lagged_frames_fail(self):
-        log = LOG_OK.replace("lag/stalls: 0/", "lag/stalls: 12/")
-        self.assertEqual(self.mod.frame_problems(log), ["12 lagged frames of 216000"])
+        self.assertEqual(self.mod.frame_problems(LOG_LAGGED), ["12 lagged frames"])
 
     def test_skipped_frames_fail(self):
-        log = LOG_OK.replace("encoding lag: 0/", "encoding lag: 3/")
-        self.assertEqual(self.mod.frame_problems(log), ["3 skipped frames of 216000"])
+        self.assertEqual(self.mod.frame_problems(LOG_SKIPPED), ["3 skipped frames"])
 
-    def test_log_without_counts_fails(self):
-        self.assertEqual(len(self.mod.frame_problems("recording started\n")), 2)
+    def test_log_without_clean_stop_fails(self):
+        self.assertEqual(len(self.mod.frame_problems("recording started\n")), 1)
+
+    def test_missing_crash_folder_fails(self):
+        self.assertEqual(len(self.mod.crash_problems("/nonexistent-crash-dir", 0)), 1)
 
     def test_cpu_budget_is_under_one_core_extra(self):
         self.assertEqual(self.mod.cpu_problems("40\n60\n", 10), [])
@@ -113,7 +125,7 @@ class Install(unittest.TestCase):
         os.makedirs(os.path.join(self.obs, "plugin_config/obs-browser"))
         put(os.path.join(self.obs, "basic/scenes/Live Stream.json"), "ORIGINAL")
         put(os.path.join(self.obs, "logs/x.txt"), "log")
-        self.plugin = os.path.join(self.t, "aitum-vertical.plugin")
+        self.plugin = os.path.join(self.t, "vertical-canvas.plugin")
         os.makedirs(os.path.join(self.plugin, "Contents"))
         put(os.path.join(self.plugin, "Contents/Info.plist"), "p")
         # A uniquely named link to sleep stands in for a running OBS.
@@ -157,7 +169,7 @@ class Install(unittest.TestCase):
         r = self.run_cli("install", "--plugin", self.plugin, "--confirmed-offline")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(os.path.exists(self.env["STREAM_EDIT_LOCK"]), "lock released")
-        self.assertTrue(os.path.isfile(os.path.join(self.obs, "plugins/aitum-vertical.plugin/Contents/Info.plist")))
+        self.assertTrue(os.path.isfile(os.path.join(self.obs, "plugins/vertical-canvas.plugin/Contents/Info.plist")))
         bk = os.path.join(self.t, "bk", os.listdir(os.path.join(self.t, "bk"))[0])
         self.assertTrue(os.path.isfile(os.path.join(bk, "basic/scenes/Live Stream.json")))
         self.assertFalse(os.path.exists(os.path.join(bk, "logs")), "logs are not backed up")
@@ -167,11 +179,31 @@ class Install(unittest.TestCase):
         put(os.path.join(self.obs, "basic/scenes/new.json"), "x")
         r = self.run_cli("rollback", "--backup", bk, "--confirmed-offline")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertFalse(os.path.exists(os.path.join(self.obs, "plugins/aitum-vertical.plugin")))
+        self.assertFalse(os.path.exists(os.path.join(self.obs, "plugins/vertical-canvas.plugin")))
         self.assertEqual(get(os.path.join(self.obs, "basic/scenes/Live Stream.json")), "ORIGINAL")
         self.assertFalse(os.path.exists(os.path.join(self.obs, "basic/scenes/new.json")))
         self.assertTrue(os.path.isdir(os.path.join(self.obs, "plugin_config/obs-browser")), "browser cache kept")
         self.assertTrue(os.path.isfile(os.path.join(self.obs, "logs/x.txt")))
+
+    def test_lock_held_flag_needs_the_lock(self):
+        r = self.run_cli("install", "--plugin", self.plugin, "--confirmed-offline", "--lock-held")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("does not exist", r.stderr)
+        os.mkdir(self.env["STREAM_EDIT_LOCK"])
+        r = self.run_cli("install", "--plugin", self.plugin, "--confirmed-offline", "--lock-held")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(os.path.isdir(self.env["STREAM_EDIT_LOCK"]), "a held lock stays held")
+
+    def test_installs_the_bundle_out_of_a_release_pkg(self):
+        root = os.path.join(self.t, "pkgroot")
+        os.makedirs(os.path.join(root, "vertical-canvas.plugin/Contents"))
+        put(os.path.join(root, "vertical-canvas.plugin/Contents/Info.plist"), "p")
+        pkg = os.path.join(self.t, "vertical-canvas-macos-universal.pkg")
+        subprocess.run(["pkgbuild", "--root", root, "--identifier", "test.vc", "--install-location",
+                        "/Library/test", pkg], check=True, capture_output=True)
+        r = self.run_cli("install", "--plugin", pkg, "--confirmed-offline")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(self.obs, "plugins/vertical-canvas.plugin/Contents/Info.plist")))
 
     def test_dry_run_writes_nothing(self):
         r = self.run_cli("install", "--plugin", self.plugin, "--confirmed-offline", "--dry-run")
