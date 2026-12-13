@@ -62,3 +62,44 @@ test("logs in with the password from OBS's config and relays only the named sour
 	);
 	wss.close();
 });
+
+test("nothing is relayed after stop, even when more text is already on the wire", async () => {
+	const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+	wss.on("connection", (sock) => {
+		sock.send(JSON.stringify({ op: 0, d: {} }));
+		sock.on("message", () => {
+			for (const text of ["one", "two"]) {
+				sock.send(
+					JSON.stringify({
+						op: 5,
+						d: {
+							eventType: "InputSettingsChanged",
+							eventData: {
+								inputName: "LocalVocal Captions",
+								inputSettings: { text },
+							},
+						},
+					}),
+				);
+			}
+		});
+	});
+	const dir = await mkdtemp(join(tmpdir(), "obsws-"));
+	const cfg = join(dir, "config.json");
+	await writeFile(
+		cfg,
+		JSON.stringify({ server_port: (wss.address() as AddressInfo).port }),
+	);
+	const seen: string[] = [];
+	const stop = followCaptionSource(
+		"LocalVocal Captions",
+		(t) => {
+			seen.push(t);
+			stop();
+		},
+		cfg,
+	);
+	await new Promise((r) => setTimeout(r, 300));
+	assert.deepEqual(seen, ["one"]);
+	wss.close();
+});

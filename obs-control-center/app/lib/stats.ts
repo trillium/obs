@@ -1,9 +1,13 @@
-import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import WebSocket from "ws";
+import {
+	type Hello,
+	identifyMessage,
+	OBS_WEBSOCKET_CONFIG,
+	readObsConfig,
+} from "./obsWebsocket.ts";
 
 /** The subset of each Talon command record that the counters care about. */
 interface TalonCommandRecord {
@@ -16,8 +20,6 @@ const TALON_HISTORY =
 	"/Users/trilliumsmith/.talon/recordings/command_history.jsonl";
 const WHISPER_DB =
 	"/Users/trilliumsmith/Library/Application Support/ru.starmel.OpenSuperWhisper/recordings.sqlite";
-export const OBS_WEBSOCKET_CONFIG =
-	"/Users/trilliumsmith/Library/Application Support/obs-studio/plugin_config/obs-websocket/config.json";
 
 export interface Stats {
 	scope: "stream" | "lifetime";
@@ -35,7 +37,7 @@ export interface Stats {
 interface ObsMessage {
 	op: number;
 	d?: {
-		authentication?: { challenge: string; salt: string };
+		authentication?: Hello["authentication"];
 		responseData?: { outputActive?: boolean; outputDuration?: number };
 	};
 }
@@ -47,15 +49,9 @@ interface ObsMessage {
 export async function getStreamStart(
 	configPath = OBS_WEBSOCKET_CONFIG,
 ): Promise<Date | null> {
-	let cfg: { server_password?: string; server_port?: number };
-	try {
-		cfg = JSON.parse(await readFile(configPath, "utf8"));
-	} catch {
-		return null;
-	}
-
-	const password = cfg.server_password ?? "";
-	const port = cfg.server_port ?? 4455;
+	const cfg = await readObsConfig(configPath);
+	if (!cfg) return null;
+	const { password, port } = cfg;
 
 	return new Promise<Date | null>((resolve) => {
 		let settled = false;
@@ -71,9 +67,7 @@ export async function getStreamStart(
 		const ws = new WebSocket(`ws://127.0.0.1:${port}`);
 		const timer = setTimeout(() => done(null), 1500);
 
-		const sha = (s: string) => createHash("sha256").update(s).digest("base64");
-
-		ws.on("message", (raw: Buffer) => {
+		ws.on("message", async (raw: Buffer) => {
 			let msg: ObsMessage;
 			try {
 				msg = JSON.parse(raw.toString()) as ObsMessage;
@@ -82,16 +76,7 @@ export async function getStreamStart(
 			}
 			// op 0 = Hello (carries the auth challenge)
 			if (msg.op === 0) {
-				const auth = msg.d?.authentication;
-				const identify: { rpcVersion: number; authentication?: string } = {
-					rpcVersion: 1,
-				};
-				if (auth) {
-					identify.authentication = sha(
-						sha(password + auth.salt) + auth.challenge,
-					);
-				}
-				ws.send(JSON.stringify({ op: 1, d: identify }));
+				ws.send(JSON.stringify(await identifyMessage(msg.d ?? {}, password)));
 				return;
 			}
 			// op 2 = Identified. obs-websocket closes the connection with 4007

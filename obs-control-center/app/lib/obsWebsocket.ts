@@ -1,4 +1,27 @@
-/** obs-websocket 5.x: the pieces the captions page needs to read one text source. */
+import { readFile } from "node:fs/promises";
+
+/** obs-websocket 5.x for the control center server: OBS's own config and login, shared by the stream-start read and the caption feed. */
+
+export const OBS_WEBSOCKET_CONFIG =
+	"/Users/trilliumsmith/Library/Application Support/obs-studio/plugin_config/obs-websocket/config.json";
+
+/** The port and password OBS itself uses, or null when its config is unreadable. */
+export async function readObsConfig(
+	path = OBS_WEBSOCKET_CONFIG,
+): Promise<{ password: string; port: number } | null> {
+	try {
+		const cfg = JSON.parse(await readFile(path, "utf8")) as {
+			server_password?: string;
+			server_port?: number;
+		};
+		return {
+			password: cfg.server_password ?? "",
+			port: cfg.server_port ?? 4455,
+		};
+	} catch {
+		return null;
+	}
+}
 
 /** The Inputs event category, bit 3 of the protocol's event subscription mask. */
 export const EVENT_SUBSCRIPTION_INPUTS = 1 << 3;
@@ -25,11 +48,14 @@ export interface Hello {
 	authentication?: { challenge: string; salt: string };
 }
 
-export async function identifyMessage(hello: Hello, password: string) {
-	const d: Record<string, unknown> = {
-		rpcVersion: 1,
-		eventSubscriptions: EVENT_SUBSCRIPTION_INPUTS,
-	};
+export async function identifyMessage(
+	hello: Hello,
+	password: string,
+	eventSubscriptions?: number,
+) {
+	const d: Record<string, unknown> = { rpcVersion: 1 };
+	if (eventSubscriptions !== undefined)
+		d.eventSubscriptions = eventSubscriptions;
 	if (hello.authentication) {
 		d.authentication = await authString(
 			password,

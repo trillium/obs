@@ -1,4 +1,4 @@
-// Intent: the captions page reads LocalVocal's text over obs-websocket 5.x.
+// Intent: the control center server's caption feed reads LocalVocal's text over obs-websocket 5.x.
 // The auth string expected below was worked out with Python's hashlib from
 // password "supersecretpassword", salt "salt123", challenge "challenge456".
 import assert from "node:assert/strict";
@@ -17,7 +17,7 @@ test("authString follows the obs-websocket 5 challenge response", async () => {
 });
 
 test("identify subscribes to input events and sends auth only when asked", async () => {
-	const open = await identifyMessage({}, "ignored");
+	const open = await identifyMessage({}, "ignored", 8);
 	assert.deepEqual(open, {
 		op: 1,
 		d: { rpcVersion: 1, eventSubscriptions: 8 },
@@ -25,6 +25,7 @@ test("identify subscribes to input events and sends auth only when asked", async
 	const locked = await identifyMessage(
 		{ authentication: { challenge: "challenge456", salt: "salt123" } },
 		"supersecretpassword",
+		8,
 	);
 	assert.equal(
 		(locked.d as { authentication: string }).authentication,

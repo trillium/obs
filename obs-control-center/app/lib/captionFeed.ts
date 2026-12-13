@@ -1,7 +1,11 @@
-import { readFile } from "node:fs/promises";
 import WebSocket from "ws";
-import { captionTextFrom, identifyMessage } from "./obsWebsocket.ts";
-import { OBS_WEBSOCKET_CONFIG } from "./stats.ts";
+import {
+	captionTextFrom,
+	EVENT_SUBSCRIPTION_INPUTS,
+	identifyMessage,
+	OBS_WEBSOCKET_CONFIG,
+	readObsConfig,
+} from "./obsWebsocket.ts";
 
 const RETRY_MS = 3000;
 
@@ -25,16 +29,13 @@ export function followCaptionSource(
 	};
 
 	const connect = async () => {
-		let cfg: { server_password?: string; server_port?: number };
-		try {
-			cfg = JSON.parse(await readFile(configPath, "utf8"));
-		} catch {
-			return later();
-		}
+		const cfg = await readObsConfig(configPath);
+		if (!cfg) return later();
 		if (stopped) return;
-		const socket = new WebSocket(`ws://127.0.0.1:${cfg.server_port ?? 4455}`);
+		const socket = new WebSocket(`ws://127.0.0.1:${cfg.port}`);
 		ws = socket;
 		socket.on("message", async (raw: Buffer) => {
+			if (stopped) return;
 			let msg: { op: number; d: Record<string, unknown> };
 			try {
 				msg = JSON.parse(raw.toString());
@@ -44,7 +45,11 @@ export function followCaptionSource(
 			if (msg.op === 0) {
 				socket.send(
 					JSON.stringify(
-						await identifyMessage(msg.d, cfg.server_password ?? ""),
+						await identifyMessage(
+							msg.d,
+							cfg.password,
+							EVENT_SUBSCRIPTION_INPUTS,
+						),
 					),
 				);
 				return;
