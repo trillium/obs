@@ -16,7 +16,7 @@ const TALON_HISTORY =
 	"/Users/trilliumsmith/.talon/recordings/command_history.jsonl";
 const WHISPER_DB =
 	"/Users/trilliumsmith/Library/Application Support/ru.starmel.OpenSuperWhisper/recordings.sqlite";
-const OBS_WEBSOCKET_CONFIG =
+export const OBS_WEBSOCKET_CONFIG =
 	"/Users/trilliumsmith/Library/Application Support/obs-studio/plugin_config/obs-websocket/config.json";
 
 export interface Stats {

@@ -7,24 +7,18 @@ import { FADE_AFTER_MS } from "../lib/captions";
 
 // OBS browser source for the 1440x270 slot under the code in
 // [1080p] Screen + Side (the screen box is 1440x810 at the top left).
-// Query: ?source=<LocalVocal text source>&password=<obs-websocket password>
-// &ws=<url, default ws://127.0.0.1:4455>. Nothing here is persisted.
+// Query: ?source=<LocalVocal text source>. The server reads the text from OBS
+// over obs-websocket with OBS's own saved password. Nothing here is persisted.
 export default function Captions() {
 	const isObs = useIsObs();
-	const [config, setConfig] = useState({
-		url: "ws://127.0.0.1:4455",
-		password: "",
-		source: "LocalVocal Captions",
-	});
+	const [source, setSource] = useState<string | null>(null);
 	useEffect(() => {
-		const q = new URLSearchParams(window.location.search);
-		setConfig({
-			url: q.get("ws") ?? "ws://127.0.0.1:4455",
-			password: q.get("password") ?? "",
-			source: q.get("source") ?? "LocalVocal Captions",
-		});
+		setSource(
+			new URLSearchParams(window.location.search).get("source") ??
+				"LocalVocal Captions",
+		);
 	}, []);
-	const lines = useCaptions(config);
+	const lines = useCaptions(source);
 
 	return (
 		<div

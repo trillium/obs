@@ -188,7 +188,7 @@ Kept state after the OBS health fixes. Keys and token-bearing URLs are never wri
 
 `/captions` in `obs-control-center` is an OBS browser source sized 1440x270, the slot under the code in `[1080p] Screen + Side` (the screen box is 1440x810 at the top left). It reads the text of LocalVocal's caption text source over obs-websocket, shows at most two lines, and fades a line 5 s after its last update. A phrase Talon ran as a spoken command within 2 s (from `/api/commands`, the same history the Commands page reads) is left out; repeats and reverses never hide a caption.
 
-Source URL query: `source` (the OBS text source LocalVocal writes to, default `LocalVocal Captions`), `ws` (default `ws://127.0.0.1:4455`) and `password` (the obs-websocket password, only when one is set; it ends up in the OBS scene file, so keep it out of git the way the StreamElements token is). Logic lives in `app/lib/captions.ts` and `app/lib/obsWebsocket.ts`, tested by `npm test`.
+Source URL query: `source` (the OBS text source LocalVocal writes to, default `LocalVocal Captions`). The control center server follows that source over obs-websocket at `/api/captions` (server-sent events), using the port and password from OBS's own obs-websocket config, so no password is placed in the browser-source URL or the scene file. Logic lives in `app/lib/captions.ts`, `app/lib/captionFeed.ts` and `app/lib/obsWebsocket.ts`, tested by `npm test`.
 
 Not set up yet: the LocalVocal filter on `RodeConnect_intended_mic_input`, its text source and the browser source in the scene. Twitch closed captions are not used: they would carry Talon commands. Those steps need the MacBook's OBS.
 

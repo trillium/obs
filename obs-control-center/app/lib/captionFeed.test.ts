@@ -1,0 +1,64 @@
+// Intent: the control center server, not the browser, holds the obs-websocket
+// login, using the password in OBS's own config (review of the captions page).
+import assert from "node:assert/strict";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { WebSocketServer } from "ws";
+import { followCaptionSource } from "./captionFeed.ts";
+
+test("logs in with the password from OBS's config and relays only the named source's text", async () => {
+	const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+	const identified = new Promise<{ d: { authentication?: string } }>((res) => {
+		wss.on("connection", (sock) => {
+			sock.send(
+				JSON.stringify({
+					op: 0,
+					d: { authentication: { challenge: "challenge456", salt: "salt123" } },
+				}),
+			);
+			sock.on("message", (raw) => {
+				const msg = JSON.parse(raw.toString());
+				if (msg.op !== 1) return;
+				res(msg);
+				const change = (inputName: string, text: string) =>
+					JSON.stringify({
+						op: 5,
+						d: {
+							eventType: "InputSettingsChanged",
+							eventData: { inputName, inputSettings: { text } },
+						},
+					});
+				sock.send(change("Other", "not this"));
+				sock.send(change("LocalVocal Captions", "hello there"));
+			});
+		});
+	});
+	const dir = await mkdtemp(join(tmpdir(), "obsws-"));
+	const cfg = join(dir, "config.json");
+	await writeFile(
+		cfg,
+		JSON.stringify({
+			server_password: "supersecretpassword",
+			server_port: (wss.address() as AddressInfo).port,
+		}),
+	);
+	const text = new Promise<string>((res) => {
+		const stop = followCaptionSource(
+			"LocalVocal Captions",
+			(t) => {
+				stop();
+				res(t);
+			},
+			cfg,
+		);
+	});
+	assert.equal(await text, "hello there");
+	assert.equal(
+		(await identified).d.authentication,
+		"6twMlPBVj3ybvQB4m04DkbGv/NVjl7ed9emm/qfGi0g=",
+	);
+	wss.close();
+});
