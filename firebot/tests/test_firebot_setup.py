@@ -80,7 +80,8 @@ class SetupFiles(unittest.TestCase):
     def test_every_variable_is_one_firebot_5_66_7_registers(self):
         # Typed from Firebot's replace-variable list; an unknown name makes
         # Firebot's parser throw "unknown variable" and keep the raw text.
-        known = {"arg", "cheerBitsAmount", "counter", "effectOutput", "encodeForHtml",
+        # "if" is expressionish's own, not a Firebot variable.
+        known = {"if", "arg", "cheerBitsAmount", "counter", "effectOutput", "encodeForHtml",
                  "encodeForUrl", "giftCount", "giftReceiverUsername", "raidViewerCount",
                  "userDisplayName", "username", "chatUserColor", "currency",
                  "customVariable", "obsIsConnected", "obsSceneName", "presetListArg",
@@ -250,7 +251,8 @@ class SetupFiles(unittest.TestCase):
         self.assertEqual(preset["args"], [{"name": "note"}])
         first, second = preset["effects"]["list"]
         self.assertEqual(first["type"], "firebot:obs-create-recording-chapter")
-        self.assertEqual(first["chapterName"], "$presetListArg[note]")
+        self.assertEqual(first["chapterName"],
+                         "$if[$presetListArg[note] exists, $presetListArg[note], Marked moment]")
         self.assertEqual(second["type"], "firebot:create-stream-marker")
         self.assertEqual(second["description"], "$presetListArg[note]")
 

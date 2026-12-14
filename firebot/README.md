@@ -135,7 +135,8 @@ By hand: `curl -X POST 'localhost:7400/api/cowork?action=start&format=text'`.
 The `Mark moment` preset takes one argument, `note`, and runs two effects:
 
 1. Firebot's own Create OBS Recording Chapter Marker effect, named after the
-   note (an empty note becomes OBS's "Unnamed N"). It uses Firebot's OBS
+   note (an empty note becomes "Marked moment", since OBS refuses an empty
+   name). It uses Firebot's OBS
    connection, which the import sets up (see Chat control of OBS). It works
    while the channel is offline; a failed effect does not stop the next one.
 2. Create Stream Marker with the note as its description. Twitch accepts this

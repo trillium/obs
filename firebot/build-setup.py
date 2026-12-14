@@ -524,7 +524,9 @@ def mark_moment_effects():
             "id": uid("effect:mark-obs-chapter"),
             "type": "firebot:obs-create-recording-chapter",
             "active": True,
-            "chapterName": note,
+            # An empty chapterName is refused by obs-websocket, so a bare
+            # !marker falls back to the name stream-markers also defaults to.
+            "chapterName": "$if[%s exists, %s, Marked moment]" % (note, note),
         },
         {
             "id": uid("effect:mark-twitch-marker"),
