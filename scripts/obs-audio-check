@@ -1,0 +1,448 @@
+#!/usr/bin/env python3
+"""obs-audio-check — get OBS's app and system audio captures running before going live.
+
+OBS on macOS hears the browsers through ScreenCaptureKit audio captures
+(input kind sck_audio_capture: AudioCaptureChrome, AudioCaptureChromeBeta,
+AudioCaptureFirefox, System audio capture). OBS shows no warning when they go
+silent, and three things silence them:
+
+  - OBS starts, or loads the scene collection, while the displays are asleep.
+    The capture fails to create ("init_audio_screen_stream: Failed to start
+    capture", then "Failed to create source") and stays empty until the
+    collection loads again.
+  - The display turns off after the capture started. ScreenCaptureKit stops
+    the stream ("Stream stopped as no capture source was not found") and OBS
+    never restarts it.
+  - An app capture only hears its app if the app was open when the capture
+    last started.
+
+A run (run it right before going live):
+  1. wakes the displays (caffeinate -u) and waits until the main display is on,
+  2. if a capture was not created, reloads the scene collection by switching
+     to another collection and back (refused while any OBS output runs),
+  3. restarts every capture: a stopped one through its Reactivate button, a
+     running one by applying its settings again (left alone while live),
+  4. reads OBS's log for capture failures written during the run,
+  5. warns about app captures whose app is not open, and fails while the
+     screen is locked: the lock screen turns the display off again within a
+     minute, which stops the captures again.
+
+--check only reports which captures OBS failed to create. It changes nothing
+and leaves the displays alone; a stopped capture cannot be told from a running
+one without restarting it.
+
+  exit 0  every capture exists and restarted cleanly (with --check: exists)
+  exit 2  a capture is missing or failed to start, or the screen is locked;
+          the fix is printed
+  exit 3  checker error, such as the OBS WebSocket server not answering
+
+Usage:
+  scripts/obs-audio-check [--check] [--via COLLECTION]
+
+  --via        the collection to pass through when reloading (default: the
+               first other collection OBS lists)
+  --config     obs-websocket's config file (default: OBS's own)
+  --log-dir    OBS's log folder (default: OBS's own)
+
+Environment (tests only): OBS_AUDIO_CHECK_NO_WAKE=1 skips waking the displays and the
+screen-lock check.
+"""
+
+import argparse
+import base64
+import ctypes
+import hashlib
+import json
+import os
+import plistlib
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+KIND = "sck_audio_capture"
+OBS_DIR = os.path.expanduser("~/Library/Application Support/obs-studio")
+DEFAULT_CONFIG = os.path.join(OBS_DIR, "plugin_config/obs-websocket/config.json")
+DEFAULT_LOG_DIR = os.path.join(OBS_DIR, "logs")
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+# obs-websocket request status codes (RequestStatus in obs-websocket's protocol).
+RESOURCE_NOT_FOUND = 600
+INVALID_RESOURCE_STATE = 604
+# A capture that failed to create has no properties, so obs-websocket answers
+# any property request with RESOURCE_NOT_FOUND. "type" is a list property every
+# created sck_audio_capture has.
+PROBE_PROPERTY = "type"
+# Enabled only while the capture's stream has stopped (sc->capture_failed in
+# OBS's mac-sck-audio-capture.m); pressing it restarts the stream.
+REACTIVATE = "reactivate_capture"
+FAIL_MARKERS = ("init_audio_screen_stream: Failed", "[ mac-screencapture ]: Stream stopped")
+WAKE_SECS = 30
+WAKE_WAIT_SECS = 10
+# ScreenCaptureKit reports a stopped stream asynchronously, after the restart
+# request has returned.
+STOP_REPORT_SECS = 1.5
+
+
+class CheckerError(Exception):
+    pass
+
+
+class ObsWs:
+    """Minimal obs-websocket v5 client over a plain RFC 6455 socket (stdlib only)."""
+
+    def __init__(self, host, port, password, timeout=10.0):
+        self.seq = 0
+        try:
+            self.sock = socket.create_connection((host, port), timeout=timeout)
+        except OSError as e:
+            raise CheckerError(f"cannot reach the OBS WebSocket server on {host}:{port} ({e}); is OBS open?")
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall((
+            f"GET / HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\n"
+            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: obswebsocket.json\r\n\r\n").encode())
+        self.buf = b""
+        while b"\r\n\r\n" not in self.buf:
+            self._fill()
+        head, self.buf = self.buf.split(b"\r\n\r\n", 1)
+        accept = base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
+        if b" 101 " not in head.split(b"\r\n", 1)[0] or accept.encode() not in head:
+            raise CheckerError("the OBS WebSocket server refused the connection")
+        hello = self._recv_json()
+        ident = {"rpcVersion": 1, "eventSubscriptions": 0}
+        auth = hello.get("d", {}).get("authentication")
+        if auth:
+            secret = base64.b64encode(hashlib.sha256((password + auth["salt"]).encode()).digest()).decode()
+            ident["authentication"] = base64.b64encode(
+                hashlib.sha256((secret + auth["challenge"]).encode()).digest()).decode()
+        self._send_json({"op": 1, "d": ident})
+        while self._recv_json().get("op") != 2:
+            pass
+
+    def _fill(self):
+        try:
+            chunk = self.sock.recv(65536)
+        except socket.timeout:
+            raise CheckerError("OBS stopped answering on its WebSocket server")
+        except OSError as e:
+            raise CheckerError(f"lost the OBS WebSocket connection ({e})")
+        if not chunk:
+            raise CheckerError("OBS closed the WebSocket connection (wrong password in its config?)")
+        self.buf += chunk
+
+    def _read(self, n):
+        while len(self.buf) < n:
+            self._fill()
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def _send_frame(self, opcode, payload):
+        n = len(payload)
+        if n < 126:
+            head = struct.pack("!BB", 0x80 | opcode, 0x80 | n)
+        elif n < 1 << 16:
+            head = struct.pack("!BBH", 0x80 | opcode, 0x80 | 126, n)
+        else:
+            head = struct.pack("!BBQ", 0x80 | opcode, 0x80 | 127, n)
+        mask = os.urandom(4)
+        self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+    def _send_json(self, obj):
+        self._send_frame(0x1, json.dumps(obj).encode())
+
+    def _recv_json(self):
+        message = b""
+        while True:
+            b1, b2 = self._read(2)
+            opcode, n = b1 & 0x0F, b2 & 0x7F
+            if n == 126:
+                n = struct.unpack("!H", self._read(2))[0]
+            elif n == 127:
+                n = struct.unpack("!Q", self._read(8))[0]
+            mask = self._read(4) if b2 & 0x80 else None
+            payload = self._read(n)
+            if mask:
+                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+            if opcode == 0x8:
+                code = struct.unpack("!H", payload[:2])[0] if len(payload) >= 2 else 0
+                raise CheckerError(f"OBS closed the WebSocket connection (code {code}: "
+                                   f"{payload[2:].decode(errors='replace') or 'no reason'})")
+            if opcode == 0x9:
+                self._send_frame(0xA, payload)
+                continue
+            if opcode in (0x0, 0x1):
+                message += payload
+                if b1 & 0x80:
+                    return json.loads(message)
+
+    def call(self, request_type, data=None, timeout=10.0):
+        """Return (ok, status code, comment, responseData)."""
+        self.seq += 1
+        rid = f"audio-check-{self.seq}"
+        self.sock.settimeout(timeout)
+        self._send_json({"op": 6, "d": {"requestType": request_type, "requestId": rid,
+                                        "requestData": data or {}}})
+        while True:
+            m = self._recv_json()
+            if m.get("op") == 7 and m["d"].get("requestId") == rid:
+                st = m["d"]["requestStatus"]
+                return bool(st.get("result")), st.get("code"), st.get("comment", ""), m["d"].get("responseData") or {}
+
+    def need(self, request_type, data=None, timeout=10.0):
+        ok, code, comment, resp = self.call(request_type, data, timeout)
+        if not ok:
+            raise CheckerError(f"{request_type} failed: [{code}] {comment}")
+        return resp
+
+    def close(self):
+        try:
+            self._send_frame(0x8, struct.pack("!H", 1000))
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def read_config(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (OSError, ValueError) as e:
+        raise CheckerError(f"cannot read obs-websocket's config {path} ({e})")
+    if cfg.get("server_enabled") is False:
+        raise CheckerError("the WebSocket server is off in OBS (Tools > WebSocket Server Settings)")
+    return int(cfg.get("server_port", 4455)), cfg.get("server_password") or ""
+
+
+# ---------------------------------------------------------------- displays
+
+def main_display_asleep():
+    cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    cg.CGMainDisplayID.restype = ctypes.c_uint32
+    cg.CGDisplayIsAsleep.argtypes = [ctypes.c_uint32]
+    cg.CGDisplayIsAsleep.restype = ctypes.c_int
+    return bool(cg.CGDisplayIsAsleep(cg.CGMainDisplayID()))
+
+
+def wake_displays():
+    """Wake the displays and wait for the main one. Returns a status line or raises."""
+    if os.environ.get("OBS_AUDIO_CHECK_NO_WAKE") == "1":
+        return "not checked (OBS_AUDIO_CHECK_NO_WAKE)"
+    was_asleep = main_display_asleep()
+    # caffeinate -u declares user activity, which turns the displays on even
+    # while the screen is locked; it exits by itself after WAKE_SECS.
+    subprocess.Popen(["caffeinate", "-u", "-t", str(WAKE_SECS)], stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    deadline = time.monotonic() + WAKE_WAIT_SECS
+    while main_display_asleep():
+        if time.monotonic() > deadline:
+            raise CheckerError("the main display did not wake; wake the MacBook and run this again")
+        time.sleep(0.25)
+    return "woke the main display" if was_asleep else "main display already on"
+
+
+def screen_locked():
+    """True while the console user's screen is locked."""
+    if os.environ.get("OBS_AUDIO_CHECK_NO_WAKE") == "1":
+        return False
+    try:
+        out = subprocess.run(["ioreg", "-n", "Root", "-d1", "-a"], capture_output=True, timeout=5).stdout
+        users = plistlib.loads(out).get("IOConsoleUsers", [])
+    except (OSError, subprocess.SubprocessError, ValueError, plistlib.InvalidFileException):
+        return False
+    return any(u.get("CGSSessionScreenIsLocked") for u in users if u.get("kCGSSessionOnConsoleKey"))
+
+
+# ---------------------------------------------------------------- OBS log
+
+def newest_log(log_dir):
+    try:
+        names = [os.path.join(log_dir, n) for n in os.listdir(log_dir) if n.endswith(".txt")]
+    except OSError:
+        return None
+    return max(names, key=os.path.getmtime) if names else None
+
+
+class LogWatch:
+    """Reads what OBS appends to its current log after mark()."""
+
+    def __init__(self, log_dir):
+        self.path = newest_log(log_dir)
+        self.offset = 0
+
+    def mark(self):
+        if self.path:
+            self.offset = os.path.getsize(self.path)
+
+    def failures(self):
+        if not self.path:
+            return []
+        with open(self.path, "rb") as f:
+            f.seek(self.offset)
+            text = f.read().decode("utf-8", errors="replace")
+        return [line.strip() for line in text.splitlines() if any(m in line for m in FAIL_MARKERS)]
+
+
+# ---------------------------------------------------------------- checks
+
+def created(ob, name):
+    ok, code, comment, _ = ob.call("GetInputPropertiesListPropertyItems",
+                                   {"inputName": name, "propertyName": PROBE_PROPERTY})
+    if ok:
+        return True
+    if code == RESOURCE_NOT_FOUND:
+        return False
+    raise CheckerError(f"cannot read {name}'s properties: [{code}] {comment}")
+
+
+def restart(ob, name, live):
+    """Restart one created capture; returns what was done, in words."""
+    # obs-websocket builds the capture's properties to find the button, and
+    # building them makes an app capture fetch a new list of displays and apps
+    # (audio_capture_method_changed in OBS), so the restart below sees the
+    # display just woken and an app opened since. A system capture keeps the
+    # list from when it was created.
+    ok, code, comment, _ = ob.call("PressInputPropertiesButton",
+                                   {"inputName": name, "propertyName": REACTIVATE})
+    if ok:
+        return "restarted (it had stopped)"
+    if code != INVALID_RESOURCE_STATE:
+        raise CheckerError(f"cannot restart {name}: [{code}] {comment}")
+    if live:
+        return "running (left alone while live)"
+    # Applying the settings again makes OBS stop and start the capture, which
+    # also picks up an app opened since it last started.
+    ob.need("SetInputSettings", {"inputName": name, "inputSettings": {}, "overlay": True})
+    return "restarted"
+
+
+def app_note(settings):
+    app = settings.get("application")
+    if settings.get("type") != 1 or not app:
+        return ""
+    try:
+        out = subprocess.run(["lsappinfo", "find", f"bundleid={app}"], capture_output=True,
+                             text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if out.strip():
+        return ""
+    return f"; {app} is not open, so it hears nothing until you open it and run this again"
+
+
+def reload_collection(ob, via):
+    lst = ob.need("GetSceneCollectionList")
+    current = lst["currentSceneCollectionName"]
+    others = [c for c in lst["sceneCollections"] if c != current]
+    if via:
+        if via not in others:
+            raise CheckerError(f"no other scene collection named {via!r}; collections: {lst['sceneCollections']}")
+        others = [via]
+    if not others:
+        return None
+    # OBS ignores a switch to the collection already loaded, so the reload
+    # passes through another one. Each switch returns once loading finished.
+    ob.need("SetCurrentSceneCollection", {"sceneCollectionName": others[0]}, timeout=120)
+    ob.need("SetCurrentSceneCollection", {"sceneCollectionName": current}, timeout=120)
+    return others[0]
+
+
+def run(args):
+    port, password = read_config(args.config)
+    ob = ObsWs("127.0.0.1", port, password)
+    try:
+        names = [i["inputName"] for i in ob.need("GetInputList", {"inputKind": KIND})["inputs"]]
+        collection = ob.need("GetSceneCollectionList")["currentSceneCollectionName"]
+        # Every output counts, so a multistream plugin's extra stream or the
+        # virtual camera also blocks the reload. OBS lists the main stream
+        # output only once it has been started, so it is asked for directly.
+        active = [o["outputName"] for o in ob.need("GetOutputList")["outputs"] if o.get("outputActive")]
+        if ob.need("GetStreamStatus")["outputActive"]:
+            active.insert(0, "stream")
+        live = bool(active)
+        print(f"OBS audio captures in scene collection {collection!r}"
+              f" ({'LIVE: ' + ', '.join(active) if live else 'no output running'}):")
+        if not names:
+            print("OK: this collection has no app or system audio captures.")
+            return 0
+        missing = [n for n in names if not created(ob, n)]
+
+        if args.check:
+            for n in names:
+                print(f"  {n:<26} {'NOT CREATED' if n in missing else 'created'}")
+            if missing:
+                print(f"FAIL: OBS did not create {', '.join(missing)}. Run scripts/obs-audio-check "
+                      "(without --check) to wake the displays and reload them.")
+                return 2
+            print("OK: every capture was created. Run scripts/obs-audio-check (without --check) "
+                  "right before going live to restart any that stopped.")
+            return 0
+
+        print(f"  displays: {wake_displays()}")
+        log = LogWatch(args.log_dir)
+        if not log.path:
+            print(f"  log:      no OBS log in {args.log_dir}, so start failures cannot be read")
+        if missing and live:
+            fix = ("reloading the scene collection would interrupt what OBS is sending. Stop streaming, "
+                   "recording and the virtual camera, then run this again.")
+        elif missing:
+            via = reload_collection(ob, args.via)
+            if via is None:
+                fix = ("there is no other scene collection to reload through. Restart OBS with the "
+                       "display on, then run this again.")
+            else:
+                print(f"  reload:   {len(missing)} not created; reloaded {collection!r} through {via!r}")
+                names = [i["inputName"] for i in ob.need("GetInputList", {"inputKind": KIND})["inputs"]]
+                missing = [n for n in names if not created(ob, n)]
+                fix = "the reload did not help. Restart OBS with the display on, then run this again."
+
+        log.mark()
+        for n in names:
+            if n in missing:
+                print(f"  {n:<26} NOT CREATED")
+                continue
+            settings = ob.need("GetInputSettings", {"inputName": n})["inputSettings"]
+            print(f"  {n:<26} {restart(ob, n, live)}{app_note(settings)}")
+        time.sleep(STOP_REPORT_SECS)
+        failures = log.failures()
+        if missing:
+            print(f"FAIL: OBS did not create {', '.join(missing)}, and {fix}")
+        if failures:
+            print("FAIL: OBS logged capture failures during the check:")
+            for line in failures:
+                print(f"    {line}")
+            print("Wake the display, keep it on, and run this again.")
+        if missing or failures:
+            return 2
+        if screen_locked():
+            # Measured on the MacBook: at the lock screen macOS turns the
+            # display off about 30 seconds after the wake, and the captures
+            # stop with it.
+            print(f"FAIL: all {len(names)} audio captures are running now, but the screen is locked, so "
+                  "macOS turns the display off within a minute and they stop again. Unlock the MacBook, "
+                  "then run this again.")
+            return 2
+        print(f"OK: all {len(names)} audio captures are running. If the display sleeps before you go "
+              "live, run this again.")
+        return 0
+    finally:
+        ob.close()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0],
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--check", action="store_true", help="report only; change nothing")
+    p.add_argument("--via", help="collection to pass through when reloading")
+    p.add_argument("--config", default=DEFAULT_CONFIG, help="obs-websocket's config file")
+    p.add_argument("--log-dir", default=DEFAULT_LOG_DIR, help="OBS's log folder")
+    args = p.parse_args()
+    try:
+        return run(args)
+    except (CheckerError, OSError) as e:
+        print(f"ERROR: {e}")
+        return 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())

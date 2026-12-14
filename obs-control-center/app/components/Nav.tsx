@@ -12,6 +12,7 @@ const links = [
 	{ label: "Now", href: "/now" },
 	{ label: "Commands", href: "/command-history" },
 	{ label: "Activity", href: "/activity" },
+	{ label: "Co-working", href: "/cowork" },
 	{ label: "Terminal", href: "/terminal" },
 ];
 

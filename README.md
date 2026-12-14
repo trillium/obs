@@ -8,11 +8,9 @@ Streaming tools, scenes, overlays, and utilities for dual-streaming to YouTube a
 obs/
 ├── go-live.py          # Post go-live announcements (Bluesky, Twitter, Discord)
 ├── PRE-STREAM.md       # Pre-stream checklist (grow over time)
-├── firebot/            # Firebot alerts, chat commands, timer and the importer
+├── firebot/            # Firebot alerts, chat commands, timer, chat control of OBS and the importer
 ├── scripts/            # Local CLI tools (imessage toggle, stream-mode, etc.)
 ├── obs-listener/       # OBS WebSocket listener (Next.js app)
-├── obs-person-blur/    # Person Blur OBS filter plugin (C, CMake) and its bundle script
-├── person-blur/        # Rust person-blur crate and the C API the plugin links
 ├── overlays/           # HTML overlays (starting-soon, be-right-back)
 ├── profiles/           # OBS profiles
 ├── scenes/             # OBS scene collections
@@ -21,17 +19,28 @@ obs/
 
 ## Tools
 
-### `obs-person-blur` — Person Blur filter for OBS
+### Person Blur filter for OBS — moved
 
-Keeps the speaker sharp and blurs the rest of a webcam source. `obs-person-blur/scripts/build-bundle.sh` builds an ad-hoc signed `person-blur.plugin` for OBS 32 on Apple silicon. See [obs-person-blur/README.md](obs-person-blur/README.md).
+Keeps the speaker sharp and blurs the rest of a webcam source. The **Person Blur** OBS filter, the Rust `person-blur` crate and its C API now live in their own MIT-licensed repository, [trillium/person-blur](https://github.com/trillium/person-blur). Its README has the build and install steps: `obs-person-blur/scripts/build-bundle.sh` there builds an ad-hoc signed `person-blur.plugin` for OBS 32 on Apple silicon. Their earlier history stays in this repository's git log.
 
-### `firebot` — Alerts, Chat Commands and a Timer
+### `firebot` — Alerts, Chat Commands, a Timer and Chat Control of OBS
 
-Setup files and an importer for Firebot's follow/raid alerts, `!socials`, `!commands`, `!lurk`, `!rowing`, `!voice`, `!now`, `!project`, and a rotating chat timer. See [firebot/README.md](firebot/README.md).
+Setup files and an importer for Firebot's follow/raid alerts, `!socials`, `!commands`, `!lurk`, `!rowing`, `!voice`, `!now`, `!project`, a rotating chat timer, and `!cam`, `!code`, `!chat` and `!goal`, which let viewers spend Firebot points to switch scenes and set the rowing goal (guarded against private scenes). See [firebot/README.md](firebot/README.md).
 
 ### `obs-control-center` — the `/now` overlay
 
 `/now` is a 440x146 browser source for the slot under the code in Screen + Side. It shows one line from `GET`/`POST /api/now` (up to 80 characters, kept in `~/.local/state/obs-control-center/now.json`, or `OCC_NOW_FILE`; POST accepts only requests that name this machine: a loopback Host, no proxy header, a loopback Origin when one is sent. That stops other machines using the LAN address and web pages in a browser, but a machine on the LAN or tailnet that forges its Host header still gets through, since the framework gives handlers no socket peer) and each agent (claude, pi, agy) as working, waiting or idle. Agent status is read server-side from the herdr web bridge (`HERDR_BRIDGE_URL`, default `http://127.0.0.1:8787`; the page shows every agent offline when it is down). A project name appears next to an agent only when it matches one of the `OCC_GITHUB_OWNER` account's public GitHub repositories (list refreshed hourly); pane text, titles, folders and branches never leave the server.
+
+### `obs-zoom` — Zoom to the cursor
+
+A Lua script that toggles a 2x zoom on the screen capture, following the cursor inside the 1440x810 screen box, plus the Move transition setup. Named hotkey `obs_zoom_to_cursor.toggle` (Control+Option+Z); Talon can trigger it with obs-websocket `TriggerHotkeyByName`. See [scripts/obs-zoom/README.md](scripts/obs-zoom/README.md).
+
+### `scene-token` — Keep the StreamElements Token out of Git
+
+A git filter that stores the StreamElements overlay URL in `scenes/*.json`
+with its token replaced, while OBS keeps reading the real one. Run
+`scripts/scene-token install` once in every clone where OBS saves into
+`scenes/`. See [scenes/README.md](scenes/README.md#streamelements-overlay-token).
 
 ### `imessage` — Toggle iMessage for Streaming
 
@@ -87,6 +96,40 @@ stream-mode reading [--minutes N]  # busy cores, P/E split, process starts a sec
   `scripts/stream-mode.services.example.tsv` to start one.
 - `scripts/test-stream-mode` runs `on`/`off`/`reading` against a stand-in
   `launchctl`.
+
+### `obs-audio-check` — Bring Back Browser Audio Before Going Live
+
+OBS on the MacBook hears the browsers through ScreenCaptureKit audio captures
+(`AudioCaptureChrome`, `AudioCaptureChromeBeta`, `AudioCaptureFirefox`, and the
+muted `System audio capture`). OBS shows no warning when they go silent:
+
+- OBS starts, or loads the scene collection, while the displays are asleep: the
+  capture fails to create ("Failed to create source" in OBS's log) and stays
+  empty until the collection loads again.
+- The display turns off after the capture started (idle display sleep or
+  `pmset displaysleepnow`): ScreenCaptureKit stops the stream ("Stream stopped
+  as no capture source was not found") and OBS never restarts it.
+- The browser was closed when the capture last started: the capture holds no
+  app, so it hears nothing after the browser opens.
+
+```bash
+scripts/obs-audio-check          # wake the display, bring the captures back, check OBS's log
+scripts/obs-audio-check --check  # only list captures OBS failed to create; changes nothing
+```
+
+A run wakes the displays and waits for the main one, reloads the scene
+collection (switching to another collection and back) if a capture was not
+created, restarts every capture (a stopped one through its Reactivate button, a
+running one by applying its settings again), and reads OBS's log for capture
+failures written during the run. It warns about app captures whose browser is
+not open, and fails while the screen is locked, because the lock screen turns
+the display off again within a minute. While any OBS output runs it never
+reloads and restarts only the captures that stopped. Exit 0 = all running; 2 =
+a capture is still missing or failed to start, or the screen is locked, with
+the fix printed; 3 = the check could not finish, such as when OBS's WebSocket
+server cannot be reached. It reads the WebSocket password from OBS's own
+`plugin_config/obs-websocket/config.json` and never prints it.
+`scripts/test-obs-audio-check` runs it against a stand-in obs-websocket server.
 
 ### `feed-doctor` — Rowing Overlay Triage
 
@@ -166,6 +209,22 @@ sources, send a test message, screenshot-verify.
 Live inventory: instance `Stream 1080p`, widget `Side Panel Chat`
 (`firebot:chat`, compact, badges, 25s auto-remove) → OBS source
 `Firebot Stream Overlay` in `[1080p] Screen + Side`.
+
+## MacBook OBS setup (OBS 32.2.1, Live Stream profile)
+
+Kept state after the OBS health fixes. Keys and token-bearing URLs are never written here.
+
+- **Outputs:** the Aitum Multistream YouTube output lives in the `Live Stream` profile (not `Untitled`). Twitch is the profile's own service, so there is no second Twitch output in Aitum. Confirm YouTube starts and stops together with Twitch on the next real stream.
+- **Encoder:** Advanced output mode, Apple VT H264 Hardware (`com.apple.videotoolbox.videoencoder.ave.avc`), CBR 6000 kbps, 2 s keyframe setting (recordings show about 1.9 s), 1280x720 at 30 fps, `streamEncoder.json` in the profile folder. Local recordings use the stream encoder. A 10-minute check against x264 (same scene) showed OBS CPU of about 33% of one core with VT against about 58% with x264, no skipped frames in either, and small text equally legible, so VT stays.
+- **Private scenes:** both `[1080p] Screen + Side (Private)` and `[1080p] Screen + Side (Private, No Cam)` show the screen only through the `Screen Pixel Pipe` scene (a pixelate filter).
+- **Plugins:** one copy of the PII mask plugin, `pii-mask-filter.plugin`. OBS on macOS loads only `.plugin` bundles, and a second `.bundle` copy caused a duplicate-registration warning, so it was removed.
+- **Mic:** `RØDE Connect Stream` (the RØDE Connect app's Stream mix, carrying the RØDE Wireless GO II, 48000 Hz) is the only mic, used by `RodeConnect_intended_mic_input` in every main scene. The Jabra Mic source and the `[1080p] Screen Share (Jabra)` scene were removed; the Jabra's 16 kHz Bluetooth headset caused every reconnect seen in the logs.
+- **System audio:** `[1080p] Screen + Side` takes browser audio only through the app captures `AudioCaptureChrome`, `AudioCaptureChromeBeta` and `AudioCaptureFirefox` (the Firefox one is switched off in that scene). The whole-system `System audio capture` item was removed; that source was already muted, so this changes no sound and keeps a future unmute from doubling the app captures.
+  - **They stop when the display sleeps:** all four captures fail to create when OBS loads the collection with the displays asleep, and all four stop whenever the display turns off while they run. In the kept logs, each such display-off moment in `pmset -g log` has four "Stream stopped" lines in OBS's log in the same second. OBS 32.2.1 has no code that starts them again, and at the lock screen macOS turns the display off about 30 seconds after any wake. Run `scripts/obs-audio-check` at the unlocked MacBook right before going live (see `obs-audio-check` above and [PRE-STREAM.md](PRE-STREAM.md)).
+- **Screen source:** `Display Capture (NO PII MASK)` is the screen in `[1080p] Screen + Side`, `Screen Share`, `Screen + Side (Muted)` and, through `Screen Pixel Pipe`, both Private scenes. It has no display set, so at each start it captures the main display, as `Display Capture RAW` does.
+  - **Why no display is set:** it used to be pinned to the external TV, which mirrors the built-in display. OBS's display capture only finds displays that macOS lists as separate screens. While the TV is mirrored, off or unplugged it is often not listed, so the source failed to create at 6 of 10 starts in the kept logs, and every screen scene stayed blank until the next restart. To stream the TV while it is extended rather than mirrored, make it the main display in System Settings > Displays.
+  - **Sizes:** the items are sized for the built-in display's 3456x2234 capture. The screen fills 1253x810 at the top left of the 1440x810 box in Screen + Side and Muted, and 1671x1080 in Screen Share and Screen Pixel Pipe; the Private scenes pixelate the pipe into the same 1440x810 box. A display with another resolution still renders, but its items need new scales.
+  - **Plain scales:** the items use plain scales rather than a bounding box because the zoom script skips items that have one. OBS 32 reads `scale_rel` (with `scale_ref`) before `scale`, so a hand edit of the collection must change both.
 
 ## Pre-Stream Checklist
 

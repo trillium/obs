@@ -21,9 +21,12 @@ Run through before every stream.
 ## OBS
 
 - [ ] Open OBS, verify correct scene collection is loaded
+- [ ] Open the browsers the stream plays audio from (Chrome, Chrome Beta, Firefox)
+- [ ] RØDE Connect app running with the Wireless GO II connected (OBS takes the mic from the `RØDE Connect Stream` device; it is the only mic)
 - [ ] Check audio levels — mic peaking around -10 to -20 dB
 - [ ] Verify webcam framing
 - [ ] Confirm stream keys are set for all platforms
+- [ ] `scripts/obs-audio-check` at the unlocked MacBook — last step before going live: wakes the display and brings back the browser and system audio captures that OBS failed to create or that stopped when the display slept; fix anything it prints as FAIL. If the display turns off during the stream, run it again after waking it.
 
 ## Announcements
 

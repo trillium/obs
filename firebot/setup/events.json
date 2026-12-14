@@ -191,6 +191,30 @@
         "queueDuration": 10,
         "queuePriority": "none"
       }
+    },
+    {
+      "id": "d3e9bb06-dffc-5ec9-88eb-d2a18048c33f",
+      "name": "Co-working: clear the task list at stream start",
+      "active": true,
+      "sourceId": "twitch",
+      "eventId": "stream-online",
+      "effects": {
+        "id": "af6cc54f-495b-5816-8c23-2a32299df5c4",
+        "list": [
+          {
+            "id": "62e68acb-ccce-5441-9cab-b817dfa379fc",
+            "type": "firebot:http-request",
+            "active": true,
+            "url": "http://localhost:7400/api/cowork?action=reset&format=text",
+            "method": "POST",
+            "body": "",
+            "headers": [],
+            "options": {
+              "timeout": 5000
+            }
+          }
+        ]
+      }
     }
   ]
 }

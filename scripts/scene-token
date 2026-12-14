@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""scene-token — keep the StreamElements overlay token out of git.
+
+OBS saves the StreamElements overlay URL into scenes/*.json:
+
+  https://streamelements.com/overlay/<overlay id>/<overlay token>
+
+The token is the channel's Overlay Token, which StreamElements says never to
+publish, and this repository is public. A git filter (named in .gitattributes)
+stores the URL with the token replaced by STREAMELEMENTS_OVERLAY_TOKEN, while
+the working copy, which OBS reads, keeps the real token.
+
+Usage:
+  scripts/scene-token install   set up the filter in this clone; run it once in
+                                every clone where OBS saves into scenes/
+  scripts/scene-token check     exit 1, naming the files, if a staged file
+                                still holds a token (prints no token)
+  scripts/scene-token clean     filter: stdin to stdout, token replaced
+  scripts/scene-token smudge    filter: stdin to stdout, placeholder replaced
+                                by the token this clone last saw, if any
+
+The clean step remembers the last real token it saw in the clone's git folder
+(streamelements-overlay-token, never committed), so a checkout or pull hands OBS
+the working URL again. After the token is rotated in StreamElements, paste the
+new overlay URL into OBS; the next git status or git add remembers it.
+"""
+import os
+import re
+import subprocess
+import sys
+
+FILTER = "streamelements-token"
+PLACEHOLDER = b"STREAMELEMENTS_OVERLAY_TOKEN"
+REMEMBERED = "streamelements-overlay-token"
+
+# Overlay URLs (/overlay/<id>/<token>) and widget URLs
+# (widgets.streamelements.com/host/<channel>/<widget>/<token>) carry the same
+# Overlay Token. The 20-character floor keeps /overlay/<id>/editor untouched.
+URL_PREFIX = r"streamelements\.com/(?:overlay/[0-9A-Za-z]+|host/[0-9A-Za-z]+/[0-9A-Za-z_-]+)/"
+TOKEN = r"[0-9A-Za-z_-]{20,}"
+TOKEN_URL = re.compile((r"(" + URL_PREFIX + r")(" + TOKEN + r")").encode())
+# The same pattern in POSIX ERE for git grep, which has no (?:...).
+GREP_ERE = URL_PREFIX.replace("(?:", "(") + TOKEN
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, check=True).stdout
+
+
+def remembered_path():
+    return os.path.join(os.path.abspath(git("rev-parse", "--git-common-dir").decode().strip()), REMEMBERED)
+
+
+def read_remembered():
+    try:
+        with open(remembered_path(), "rb") as f:
+            return f.read().strip() or None
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def remember(token):
+    path = remembered_path()
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(token + b"\n")
+    os.replace(tmp, path)
+
+
+def real_tokens(data):
+    return [m.group(2) for m in TOKEN_URL.finditer(data) if m.group(2) != PLACEHOLDER]
+
+
+def redact(data):
+    return TOKEN_URL.sub(lambda m: m.group(1) + PLACEHOLDER, data)
+
+
+def clean():
+    data = sys.stdin.buffer.read()
+    tokens = real_tokens(data)
+    if tokens and tokens[-1] != read_remembered():
+        try:
+            remember(tokens[-1])
+        except (OSError, subprocess.CalledProcessError) as e:
+            # Clean still redacts and succeeds: failing it would block git add,
+            # and a missed token costs only the next checkout the working URL.
+            sys.stderr.write(f"scene-token: could not remember the overlay token: {e}\n")
+    sys.stdout.buffer.write(redact(data))
+
+
+def smudge():
+    data = sys.stdin.buffer.read()
+    token = read_remembered()
+    if token:
+        data = TOKEN_URL.sub(lambda m: m.group(1) + token if m.group(2) == PLACEHOLDER else m.group(0), data)
+    sys.stdout.buffer.write(data)
+
+
+def install():
+    script = "scripts/scene-token"
+    git("config", f"filter.{FILTER}.clean", f"{script} clean")
+    # A checkout writes scenes/ before scripts/, so moving from a commit that
+    # predates this script runs smudge before the script exists. The fallback
+    # puts the remembered token back with sed (tokens hold no / or &), so OBS
+    # never loads the placeholder. Clean has no fallback: storing the raw file
+    # is the leak this filter prevents.
+    remembered = f'"$(git rev-parse --git-common-dir)/{REMEMBERED}"'
+    git("config", f"filter.{FILTER}.smudge",
+        f"if [ -x {script} ]; then exec {script} smudge; fi; "
+        f"t=$(cat {remembered} 2>/dev/null); "
+        f'if [ -n "$t" ]; then exec sed "s/{PLACEHOLDER.decode()}/$t/g"; else exec cat; fi')
+    # Without required, a failing clean would let git store the raw file.
+    git("config", f"filter.{FILTER}.required", "true")
+    top = git("rev-parse", "--show-toplevel").decode().strip()
+    # The newest file wins: OBS saves the collection it has open, so a stale
+    # collection may still hold a token from before a rotation.
+    found = None
+    scenes = os.path.join(top, "scenes")
+    for name in os.listdir(scenes) if os.path.isdir(scenes) else []:
+        path = os.path.join(scenes, name)
+        if name.endswith(".json"):
+            with open(path, "rb") as f:
+                tokens = real_tokens(f.read())
+            if tokens and (found is None or os.path.getmtime(path) > found[0]):
+                found = (os.path.getmtime(path), name, tokens[-1])
+    print(f"installed the {FILTER} filter in this clone")
+    if found:
+        remember(found[2])
+        print(f"remembered the overlay token from scenes/{found[1]}")
+    else:
+        print("no overlay token in the working scene files; paste the overlay URL into OBS to add one")
+
+
+def check():
+    out = subprocess.run(
+        ["git", "grep", "--cached", "-z", "-I", "-o", "-E", GREP_ERE],
+        capture_output=True,
+    )
+    if out.returncode not in (0, 1):
+        sys.stderr.write(out.stderr.decode())
+        return 2
+    leaking = set()
+    for line in out.stdout.splitlines():
+        path, _, match = line.partition(b"\0")
+        if real_tokens(match):
+            leaking.add(path.decode())
+    if leaking:
+        for path in sorted(leaking):
+            print(f"staged with a StreamElements overlay token: {path}")
+        print("run scripts/scene-token install, then git add --renormalize scenes")
+        return 1
+    print("no StreamElements overlay token in staged files")
+    return 0
+
+
+def main(argv):
+    commands = {"clean": clean, "smudge": smudge, "install": install, "check": check}
+    if len(argv) != 2 or argv[1] not in commands:
+        sys.stderr.write(__doc__)
+        return 2
+    return commands[argv[1]]() or 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

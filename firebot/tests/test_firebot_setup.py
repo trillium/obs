@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import uuid
 from pathlib import Path
 
 FIREBOT = Path(__file__).resolve().parents[1]
@@ -25,8 +26,16 @@ def load_module(name, filename):
     return module
 
 
+OBS_PASSWORD = "-".join(["stand-in", uuid.uuid4().hex])
+
+
 def read(name):
     return json.loads((SETUP / name).read_text())
+
+
+def alert_events():
+    """The overlay alerts: every event except the co-working reset."""
+    return [e for e in read("events.json")["mainEvents"] if e["eventId"] != "stream-online"]
 
 
 def walk(node):
@@ -50,7 +59,9 @@ class SetupFiles(unittest.TestCase):
         triggers = {c["trigger"] for c in commands["customCommands"].values()}
         # !uptime is Firebot's own system command and stays untouched.
         self.assertEqual(triggers, {"!commands", "!socials", "!discord", "!lurk",
-                                    "!rowing", "!voice", "!now", "!project"})
+                                    "!rowing", "!voice", "!timer", "!task", "!done",
+                                    "!drop", "!mytask", "!clear",
+                                    "!cam", "!code", "!chat", "!goal", "!now", "!project"})
         self.assertNotIn("firebot:uptime", commands["systemCommandOverrides"])
 
     def test_now_is_streamer_only_and_project_is_for_anyone(self):
@@ -71,9 +82,10 @@ class SetupFiles(unittest.TestCase):
         # Firebot's parser throw "unknown variable" and keep the raw text.
         known = {"arg", "cheerBitsAmount", "counter", "effectOutput", "encodeForHtml",
                  "encodeForUrl", "giftCount", "giftReceiverUsername", "raidViewerCount",
-                 "userDisplayName"}
+                 "userDisplayName", "username", "chatUserColor", "currency",
+                 "customVariable"}
         used = set()
-        for name in ("commands.json", "events.json", "timers.json"):
+        for name in ("commands.json", "events.json", "timers.json", "presets.json"):
             used |= set(re.findall(r"\$([A-Za-z]+)", (SETUP / name).read_text()))
         self.assertLessEqual(used, known)
 
@@ -87,8 +99,10 @@ class SetupFiles(unittest.TestCase):
                    "https://bsky.app/profile/trillium.is",
                    "https://www.linkedin.com/in/trilliumsmith/"}
         found = set()
-        for name in ("commands.json", "events.json", "timers.json"):
+        for name in ("commands.json", "events.json", "timers.json", "presets.json"):
             found |= set(re.findall(r"https?://[^\s\"'<>|]+", (SETUP / name).read_text()))
+        # The control center's API is on this machine, not a link for chat.
+        found = {u for u in found if not u.startswith("http://localhost:7400/api/cowork")}
         self.assertEqual(found, allowed)
 
     def test_discord_is_inactive_and_has_no_link(self):
@@ -117,13 +131,13 @@ class SetupFiles(unittest.TestCase):
         self.assertEqual(sorted(ran), ["!commands", "!socials"])
 
     def test_alerts_follow_and_raid_live_others_idle(self):
-        active = {e["eventId"]: e["active"] for e in read("events.json")["mainEvents"]}
+        active = {e["eventId"]: e["active"] for e in alert_events()}
         self.assertEqual(active, {
             "follow": True, "raid": True, "sub": False,
             "community-subs-gifted": False, "subs-gifted": False, "cheer": False})
 
     def test_alerts_target_the_stream_1080p_overlay(self):
-        for event in read("events.json")["mainEvents"]:
+        for event in alert_events():
             (effect,) = event["effects"]["list"]
             self.assertEqual(effect["type"], "firebot:html")
             self.assertEqual(effect["overlayInstance"], "Stream 1080p")
@@ -133,7 +147,7 @@ class SetupFiles(unittest.TestCase):
         # only when the list names a queue that exists (effect-runner.js).
         (queue,) = read("effectqueues.json").values()
         self.assertEqual(queue["mode"], "custom")  # lists set their own hold time
-        events = read("events.json")["mainEvents"]
+        events = alert_events()
         self.assertEqual(len(events), 6)
         for event in events:
             (effect,) = event["effects"]["list"]
@@ -155,15 +169,74 @@ class SetupFiles(unittest.TestCase):
         # log; an unknown id is skipped at run time ("Effect definition not found").
         known = {"firebot:chat", "firebot:html", "firebot:run-program",
                  "firebot:runcommand", "firebot:update-counter",
-                 "firebot:conditional-effects", "firebot:log-message"}
+                 "firebot:conditional-effects", "firebot:log-message",
+                 "firebot:run-effect-list", "firebot:customvariable",
+                 "firebot:http-request", "ebiggz:obs-change-scene",
+                 "firebot:stop-effect-execution", "firebot:currency"}
         used = set()
-        for name in ("commands.json", "events.json", "timers.json"):
+        for name in ("commands.json", "events.json", "timers.json", "presets.json"):
             used |= {n["type"] for n in walk(read(name))
-                     if isinstance(n, dict) and str(n.get("type", "")).startswith("firebot:")
+                     if isinstance(n, dict)
+                     and str(n.get("type", "")).startswith(("firebot:", "ebiggz:"))
                      and "id" in n and "list" not in n and "conditions" not in n}
-        # firebot:custom is a condition type and firebot:permissions a command
-        # restriction type; neither is an effect.
-        self.assertLessEqual(used - {"firebot:custom", "firebot:permissions"}, known)
+        # firebot:custom and firebot:viewerroles are condition types and
+        # firebot:permissions a restriction type; none is an effect.
+        self.assertLessEqual(
+            used - {"firebot:custom", "firebot:permissions", "firebot:viewerroles"}, known)
+
+    def cowork_calls(self):
+        """Every (command key, method, url) the co-working commands send to the control center."""
+        commands = read("commands.json")["customCommands"].values()
+        calls = {}
+        for command in commands:
+            urls = [n["url"] for n in walk(command)
+                    if isinstance(n, dict) and n.get("type") == "firebot:http-request"]
+            if urls:
+                calls[command["name"]] = (command, urls)
+        return calls
+
+    def test_cowork_commands_call_the_control_center_api(self):
+        # Intent: Firebot HTTP Request effects drive /api/cowork for !timer,
+        # !task, !done, !drop, !mytask and !clear.
+        calls = self.cowork_calls()
+        self.assertEqual(set(calls), {"timer", "task", "done", "drop", "mytask", "clear"})
+        want = {"task": ["action=task"], "done": ["action=done"], "drop": ["action=drop"],
+                "mytask": ["action=mytask"], "clear": ["action=clear"],
+                "timer": ["action=start", "action=pause", "action=stop"]}
+        for key, (command, urls) in calls.items():
+            self.assertEqual(command["trigger"], "!" + key)
+            self.assertEqual(len(urls), len(want[key]))
+            for url, action in zip(urls, want[key]):
+                self.assertTrue(url.startswith("http://localhost:7400/api/cowork?"), url)
+                self.assertIn(action, url)
+                self.assertIn("format=text", url)
+
+    def test_cowork_viewer_text_is_url_encoded_not_pasted_into_json(self):
+        (command, urls), = [v for k, v in self.cowork_calls().items() if k == "task"]
+        self.assertIn("text=$encodeForUrl[$arg[all]]", urls[0])
+        # Intent: usernames show in their chat colors; the # must be encoded.
+        self.assertIn("color=$encodeForUrl[$chatUserColor]", urls[0])
+        self.assertIn("user=$encodeForUrl[$username]", urls[0])
+        for n in walk(command):
+            if isinstance(n, dict) and n.get("type") == "firebot:http-request":
+                self.assertEqual(n["body"], "")
+
+    def test_only_mods_and_the_streamer_can_run_timer_and_clear(self):
+        commands = {c["name"]: c for c in read("commands.json")["customCommands"].values()}
+        for key in ("timer", "clear"):
+            (restriction,) = commands[key]["restrictionData"]["restrictions"]
+            self.assertEqual(restriction["type"], "firebot:permissions")
+            self.assertEqual(sorted(restriction["roleIds"]), ["broadcaster", "mod"])
+        for key in ("task", "done", "drop", "mytask"):
+            self.assertEqual(commands[key]["restrictionData"]["restrictions"], [])
+
+    def test_task_list_is_cleared_when_the_stream_goes_online(self):
+        (event,) = [e for e in read("events.json")["mainEvents"]
+                    if e["eventId"] == "stream-online"]
+        self.assertTrue(event["active"])
+        urls = [n["url"] for n in walk(event) if isinstance(n, dict) and "url" in n]
+        self.assertEqual(len(urls), 1)
+        self.assertIn("action=reset", urls[0])
 
     def test_overlay_instances_switched_on_for_stream_1080p(self):
         # Without this Firebot sends the HTML effect untagged and the overlay
@@ -177,6 +250,237 @@ class SetupFiles(unittest.TestCase):
         self.assertNotRegex(blob, r"(?i)oauth|access_?token|refresh_?token|client_?secret")
 
 
+def run_conditions(conditions, values):
+    """Firebot's "firebot:custom" condition (custom.js) for the comparisons the
+    chat-control presets use, with $variables taken from `values`."""
+    values = {"$obsIsConnected": "true", **values}
+
+    def fill(text):
+        for name, value in values.items():
+            text = text.replace(name, value)
+        return text
+
+    for c in conditions:
+        left, right = fill(c["leftSideValue"]), fill(c["rightSideValue"])
+        kind = c["comparisonType"]
+        if kind in ("is greater than or equal to", "is less than or equal to", "is"):
+            try:
+                left, right = float(left), float(right)
+            except ValueError:
+                pass  # custom.js compares the text then, and so does this
+        if kind == "matches regex":
+            ok = re.search(right, left, re.I) is not None
+        elif kind == "does not match regex":
+            ok = re.search(right, left, re.I) is None
+        elif kind == "does not contain (case-insensitive)":
+            ok = right.lower() not in left.lower()
+        elif kind == "is greater than or equal to":
+            ok = isinstance(left, float) and left >= right
+        elif kind == "is less than or equal to":
+            ok = isinstance(left, float) and left <= right
+        elif kind == "is":
+            ok = left == right
+        else:
+            raise AssertionError("comparison not modelled: " + kind)
+        if not ok:
+            return False
+    return True
+
+
+def first_conditions(preset):
+    (effect,) = preset["effects"]["list"]
+    (branch,) = effect["ifs"]
+    return branch["conditionData"]["conditions"], branch["effectData"]["list"]
+
+
+class ChatControl(unittest.TestCase):
+    # Scene names and the guard words are typed from the captain's words and
+    # the MacBook's OBS scene collection, not read back from the generator.
+    GUARDED_SCENES = ["[1080p] Screen + Side (Private)", "[1080p] Screen + Side (Muted)",
+                      "[1080p] Screen + Side (Private, No Cam)", "[1080p] Starting Soon",
+                      "[1080p] Stream Ending", "[1080p] Displayd UI", "private", "Unknown", ""]
+    SAFE_SCENES = ["[1080p] Chat + Cam", "[1080p] Screen Share", "[1080p] Screen + Side",
+                   "[1080p] Webcam", "[UW1440] Ultrawide Rec"]
+
+    def preset(self, name):
+        return next(p for p in read("presets.json").values() if p["name"] == name)
+
+    def command(self, trigger):
+        return next(c for c in read("commands.json")["customCommands"].values()
+                    if c["trigger"] == trigger)
+
+    def test_each_command_runs_the_preset_for_its_scene(self):
+        scenes = {"!cam": "[1080p] Chat + Cam", "!code": "[1080p] Screen Share",
+                  "!chat": "[1080p] Screen + Side"}
+        presets = {p["id"]: p["name"] for p in read("presets.json").values()}
+        for trigger, scene in scenes.items():
+            (runs,) = [n for n in walk(self.command(trigger))
+                       if isinstance(n, dict) and n.get("type") == "firebot:run-effect-list"]
+            self.assertEqual(presets[runs["presetListId"]], "Chat control: switch scene")
+            self.assertEqual(runs["presetListArgs"]["sceneName"], scene)
+
+    def test_guard_refuses_from_every_guarded_scene_in_both_presets(self):
+        for name, args in (("Chat control: switch scene",
+                            {"$presetListArg[sceneName]": "[1080p] Chat + Cam"}),
+                           ("Chat control: set rowing goal",
+                            {"$presetListArg[metres]": "5000"})):
+            preset = self.preset(name)
+            conditions, _ = first_conditions(preset)
+            for scene in self.GUARDED_SCENES:
+                self.assertFalse(run_conditions(conditions, {"$obsSceneName": scene, **args}),
+                                 "%s ran from %r" % (name, scene))
+            for scene in self.SAFE_SCENES:
+                self.assertTrue(run_conditions(conditions, {"$obsSceneName": scene, **args}),
+                                "%s refused from %r" % (name, scene))
+
+    def test_an_unreadable_scene_name_fails_closed(self):
+        # Firebot skips a condition that throws and a failed variable lookup
+        # leaves "$obsSceneName" as text, so that text must itself refuse.
+        conditions, _ = first_conditions(self.preset("Chat control: switch scene"))
+        self.assertFalse(run_conditions(conditions, {
+            "$presetListArg[sceneName]": "[1080p] Chat + Cam"}))
+
+    def test_nothing_runs_while_obs_is_disconnected(self):
+        # Firebot keeps the last scene name after OBS goes away, so a safe-looking
+        # name is not proof OBS is there; !goal could otherwise still act.
+        for name, args in (("Chat control: switch scene",
+                            {"$presetListArg[sceneName]": "[1080p] Chat + Cam"}),
+                           ("Chat control: set rowing goal",
+                            {"$presetListArg[metres]": "5000"})):
+            conditions, _ = first_conditions(self.preset(name))
+            self.assertFalse(run_conditions(conditions, {
+                "$obsSceneName": "[1080p] Screen Share", "$obsIsConnected": "false", **args}), name)
+
+    def test_scene_preset_only_switches_to_the_three_chat_scenes(self):
+        conditions, effects = first_conditions(self.preset("Chat control: switch scene"))
+        for scene in ("[1080p] Screen + Side (Private)", "[1080p] Starting Soon",
+                      "[1080p] Screen + Side (Muted)", "[1080p] Chat + Cam extra", ""):
+            self.assertFalse(run_conditions(conditions, {
+                "$obsSceneName": "[1080p] Screen Share",
+                "$presetListArg[sceneName]": scene}), scene)
+        change = next(e for e in effects if e["type"] == "ebiggz:obs-change-scene")
+        self.assertEqual(change["sceneName"], "$presetListArg[sceneName]")
+
+    def test_goal_accepts_1000_to_10000_whole_metres_only(self):
+        _, inner = first_conditions(self.preset("Chat control: set rowing goal"))
+        (valid_if,) = [e for e in inner if e["type"] == "firebot:conditional-effects"]
+        conditions = valid_if["ifs"][0]["conditionData"]["conditions"]
+        for metres in ("1000", "5000", "10000", "9999"):
+            self.assertTrue(run_conditions(conditions, {"$presetListArg[metres]": metres}), metres)
+        for metres in ("500", "999", "10001", "20000", "0", "-5000", "5000.5", "1e4",
+                       "05000", "5000m", "abc", "", "null"):
+            self.assertFalse(run_conditions(conditions, {"$presetListArg[metres]": metres}),
+                             metres)
+
+    def test_goal_sends_only_the_target_distance_to_the_bridge(self):
+        preset = self.preset("Chat control: set rowing goal")
+        (put,) = [n for n in walk(preset) if isinstance(n, dict)
+                  and n.get("type") == "firebot:http-request"]
+        self.assertEqual(put["method"], "PUT")
+        self.assertEqual(put["url"], "__BRIDGE_URL__/api/options")
+        self.assertEqual(json.loads(put["body"].replace("$presetListArg[metres]", "5000")),
+                         {"targets": {"distance_m": 5000}})
+        (run,) = [n for n in walk(self.command("!goal")) if isinstance(n, dict)
+                  and n.get("type") == "firebot:run-effect-list"]
+        self.assertEqual(run["presetListArgs"]["metres"], "$arg[0]")
+
+    def gates(self, trigger):
+        """The command's nested any-of gates, outermost first."""
+        gates, node = [], self.command(trigger)["effects"]["list"][0]
+        while node["type"] == "firebot:conditional-effects":
+            branch = node["ifs"][0]
+            self.assertEqual(branch["conditionData"]["mode"], "inclusive")  # any one passes
+            gates.append(branch["conditionData"]["conditions"])
+            node = branch["effectData"]["list"][0]
+        return gates, node
+
+    def test_one_shared_two_minute_cooldown_that_mods_and_streamer_skip(self):
+        for trigger in ("!cam", "!code", "!chat", "!goal"):
+            cmd = self.command(trigger)
+            self.assertEqual(cmd["cooldown"], {"global": 0, "user": 0})  # no per-command ones
+            (cooldown_gate, _), _ = self.gates(trigger)
+            roles = {c["rightSideValue"] for c in cooldown_gate
+                     if c["type"] == "firebot:viewerroles"}
+            self.assertEqual(roles, {"broadcaster", "mod"})
+            (free,) = [c for c in cooldown_gate if c["type"] == "firebot:custom"]
+            self.assertTrue(free["leftSideValue"].startswith("$customVariable[chatControlCooldown"))
+        stamps = [n for preset in read("presets.json").values() for n in walk(preset)
+                  if isinstance(n, dict) and n.get("type") == "firebot:customvariable"
+                  and n["name"] == "chatControlCooldown"]
+        self.assertEqual({s["ttl"] for s in stamps}, {120})
+
+    def test_viewers_pay_in_stream_points_and_streamer_and_mods_do_not(self):
+        # The captain's OBS-22 answer: Firebot points viewers earn by watching.
+        (currency,) = read("currency.json").values()
+        self.assertEqual((currency["name"], currency["active"]), ("Stream Points", True))
+        self.assertGreater(currency["payout"], 0)
+        prices = {"!cam": 50, "!code": 50, "!chat": 50, "!goal": 100}
+        for trigger, price in prices.items():
+            gates, run = self.gates(trigger)
+            funds = [c for c in gates[1] if c["type"] == "firebot:custom"]
+            self.assertEqual([(c["leftSideValue"], c["comparisonType"], c["rightSideValue"])
+                              for c in funds],
+                             [("$currency[Stream Points, $username]",
+                               "is greater than or equal to", str(price))])
+            self.assertEqual({c["rightSideValue"] for c in gates[1]
+                              if c["type"] == "firebot:viewerroles"}, {"broadcaster", "mod"})
+            self.assertEqual(run["presetListArgs"]["cost"], str(price))
+
+    def test_points_are_taken_only_after_the_call_went_through_and_never_from_mods(self):
+        for preset in read("presets.json").values():
+            charges = [n for n in walk(preset) if isinstance(n, dict)
+                       and n.get("type") == "firebot:currency"]
+            (charge,) = charges
+            self.assertEqual((charge["action"], charge["target"], charge["amount"]),
+                             ("Remove", "individual", "$presetListArg[cost]"))
+            self.assertEqual(charge["currency"], "__CURRENCY_ID__")
+            holder = next(n for n in walk(preset) if isinstance(n, dict)
+                          and n.get("type") == "firebot:conditional-effects"
+                          and charge in n["ifs"][0]["effectData"]["list"])
+            conds = holder["ifs"][0]["conditionData"]["conditions"]
+            self.assertEqual({c["rightSideValue"] for c in conds
+                              if c["comparisonType"] == "doesn't have role"},
+                             {"broadcaster", "mod"})
+            self.assertEqual(holder["ifs"][0]["conditionData"]["mode"], "exclusive")
+
+    def test_a_failed_bridge_call_changes_nothing_and_says_so(self):
+        goal = self.preset("Chat control: set rowing goal")
+        (put,) = [n for n in walk(goal) if isinstance(n, dict)
+                  and n.get("type") == "firebot:http-request"]
+        self.assertIs(put["options"]["runEffectsOnError"], True)
+        on_error = put["errorEffects"]["list"]
+        self.assertEqual([e["type"] for e in on_error],
+                         ["firebot:chat", "firebot:stop-effect-execution"])
+        self.assertIs(on_error[1]["bubbleStop"], True)
+        # Everything that follows a good call sits after the request in its list.
+        holder = next(n for n in walk(goal) if isinstance(n, dict)
+                      and "list" in n and put in n["list"])
+        after = [e["type"] for e in holder["list"][holder["list"].index(put) + 1:]]
+        self.assertEqual(after, ["firebot:conditional-effects", "firebot:conditional-effects",
+                                 "firebot:chat"])
+
+    def test_the_refusal_line_is_throttled_per_viewer(self):
+        goal = self.preset("Chat control: set rowing goal")
+        refusal = next(n for n in walk(goal) if isinstance(n, dict) and n.get("type") == "firebot:chat"
+                       and "Pick a rowing goal" in n["message"])
+        gate = next(n for n in walk(goal) if isinstance(n, dict)
+                    and n.get("type") == "firebot:conditional-effects"
+                    and refusal in n["ifs"][0]["effectData"]["list"])
+        (cond,) = gate["ifs"][0]["conditionData"]["conditions"]
+        self.assertIn("$userId", cond["leftSideValue"])
+        (stamp,) = [e for e in gate["ifs"][0]["effectData"]["list"]
+                    if e["type"] == "firebot:customvariable"]
+        self.assertEqual((stamp["name"], stamp["ttl"]), ("chatControlRefused-$userId", 30))
+
+    def test_commands_are_listed_in_chat(self):
+        listing = next(c for c in read("commands.json")["customCommands"].values()
+                       if c["trigger"] == "!commands")["effects"]["list"][0]["message"]
+        # A viewer short of points gets no reply, so this line is where they
+        # learn the price and where to see their balance.
+        for text in ("!cam (50)", "!code (50)", "!chat (50)", "!goal (100)", "!stream-points"):
+            self.assertIn(text, listing)
+
+
 class Installer(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -188,10 +492,15 @@ class Installer(unittest.TestCase):
         (self.profile / "auth-twitch.json").write_text('{"streamer": "kept-in-backup"}')
         self.lock = self.tmp / "lock"
         self.dest = self.tmp / "share/rowing-snapshot.py"
+        self.obs_config = self.tmp / "obs-websocket.json"
+        self.obs_config.write_text(json.dumps({
+            "server_enabled": True, "auth_required": True, "server_port": 4466,
+            "server_password": OBS_PASSWORD}))
 
     def run_install(self, *extra, confirmed=True, firebot_open=False):
         args = ["--data-dir", str(self.data), "--lock-dir", str(self.lock),
-                "--rowing-script-dest", str(self.dest), *extra]
+                "--rowing-script-dest", str(self.dest),
+                "--obs-config", str(self.obs_config), *extra]
         if confirmed:
             args.append("--confirmed-offline")
         # Runs install.py's main with the process check stubbed, so these tests
@@ -251,7 +560,7 @@ class Installer(unittest.TestCase):
         self.assertTrue((backups[0] / "auth-twitch.json").exists())
         cmds = json.loads((self.profile / "chat/commands.json").read_text())["customCommands"]
         self.assertIn("mine", cmds)  # the streamer's own command survives
-        self.assertEqual(len(cmds), 9)
+        self.assertEqual(len(cmds), 19)
         self.assertFalse(self.lock.exists())
         self.assertTrue(self.dest.exists())
 
@@ -259,7 +568,8 @@ class Installer(unittest.TestCase):
         self.assertEqual(self.run_install().returncode, 0)
         (queue,) = json.loads((self.profile / "effects/effectqueues.json").read_text()).values()
         events = json.loads((self.profile / "events/events.json").read_text())["mainEvents"]
-        self.assertEqual({e["effects"]["queue"] for e in events}, {queue["id"]})
+        alerts = [e for e in events if e["eventId"] != "stream-online"]
+        self.assertEqual({e["effects"]["queue"] for e in alerts}, {queue["id"]})
 
     def test_second_import_changes_nothing_and_keeps_counter_value(self):
         self.run_install()
@@ -279,7 +589,7 @@ class Installer(unittest.TestCase):
         self.assertEqual(after["value"], 1)
         self.assertEqual(after["updateEffects"]["list"], [])
         events = json.loads((self.profile / "events/events.json").read_text())["mainEvents"]
-        self.assertEqual(len(events), 6)
+        self.assertEqual(len(events), 7)
         self.assertTrue(next(e for e in events if e["eventId"] == "cheer")["active"])
 
     def test_settings_merge_keeps_the_streamers_other_settings(self):
@@ -299,6 +609,71 @@ class Installer(unittest.TestCase):
                           if p.name != "auth-twitch.json")
         self.assertNotIn("firebot:chat", written)
         self.assertIn("[no-chat]", written)
+
+    def test_obs_password_goes_only_into_the_integration_settings(self):
+        out = self.run_install()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn(OBS_PASSWORD, out.stdout + out.stderr)
+        integrations = self.profile / "integrations.json"
+        saved = json.loads(integrations.read_text())["OBS"]
+        self.assertEqual(saved["userSettings"]["websocketSettings"], {
+            "ipAddress": "127.0.0.1", "port": 4466, "password": OBS_PASSWORD})
+        self.assertIs(saved["linked"], True)
+        self.assertEqual(integrations.stat().st_mode & 0o777, 0o600)
+        for path in self.tmp.rglob("*"):
+            if path.is_file() and path not in (integrations, self.obs_config):
+                self.assertNotIn(OBS_PASSWORD, path.read_text(errors="ignore"), str(path))
+
+    def test_obs_settings_merge_keeps_other_integrations(self):
+        (self.profile / "integrations.json").write_text(json.dumps(
+            {"streamlabs": {"linked": True}, "OBS": {"userSettings": {"misc": {"logging": True}}}}))
+        self.assertEqual(self.run_install().returncode, 0)
+        saved = json.loads((self.profile / "integrations.json").read_text())
+        self.assertEqual(saved["streamlabs"], {"linked": True})
+        self.assertEqual(saved["OBS"]["userSettings"]["misc"], {"logging": False})
+
+    def test_refuses_when_obs_has_no_usable_websocket_password(self):
+        for config in ({"server_enabled": True, "auth_required": False, "server_password": ""},
+                       {"server_enabled": False, "auth_required": True, "server_password": "x"}):
+            self.obs_config.write_text(json.dumps(config))
+            out = self.run_install()
+            self.assertEqual(out.returncode, 2)
+            self.assertFalse((self.data / "backups").exists())
+            self.assertFalse((self.profile / "integrations.json").exists())
+        self.obs_config.unlink()
+        self.assertEqual(self.run_install().returncode, 2)
+
+    def test_no_obs_leaves_the_integration_alone(self):
+        self.obs_config.unlink()
+        self.assertEqual(self.run_install("--no-obs").returncode, 0)
+        self.assertFalse((self.profile / "integrations.json").exists())
+
+    def test_currency_is_added_and_commands_charge_it(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        (currency,) = json.loads((self.profile / "currency/currency.json").read_text()).values()
+        presets = (self.profile / "effects/preset-effect-lists.json").read_text()
+        self.assertIn('"currency": "%s"' % currency["id"], presets)
+        self.assertNotIn("__CURRENCY_ID__", presets)
+
+    def test_an_existing_currency_of_that_name_is_reused_not_duplicated(self):
+        (self.profile / "currency").mkdir()
+        (self.profile / "currency/currency.json").write_text(json.dumps({
+            "theirs": {"id": "theirs", "name": "Stream Points", "payout": 3}}))
+        self.assertEqual(self.run_install().returncode, 0)
+        currencies = json.loads((self.profile / "currency/currency.json").read_text())
+        self.assertEqual(list(currencies), ["theirs"])
+        self.assertEqual(currencies["theirs"]["payout"], 3)
+        self.assertIn('"currency": "theirs"',
+                      (self.profile / "effects/preset-effect-lists.json").read_text())
+
+    def test_goal_preset_targets_the_bridge_given(self):
+        self.assertEqual(self.run_install("--bridge-url", "http://127.0.0.1:9/").returncode, 0)
+        presets = (self.profile / "effects/preset-effect-lists.json").read_text()
+        self.assertIn("http://127.0.0.1:9/api/options", presets)
+        self.assertNotIn("__BRIDGE_URL__", presets)
+        self.run_install()
+        self.assertIn("http://mini1.hippo-tilapia.ts.net:8765/api/options",
+                      (self.profile / "effects/preset-effect-lists.json").read_text())
 
     def test_rowing_command_points_at_the_installed_script(self):
         self.run_install()

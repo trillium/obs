@@ -1,0 +1,518 @@
+{
+  "43469dc9-93b6-5b38-b151-038e9643c3ce": {
+    "id": "43469dc9-93b6-5b38-b151-038e9643c3ce",
+    "name": "Chat control: switch scene",
+    "args": [
+      {
+        "name": "sceneName"
+      },
+      {
+        "name": "stampCooldown"
+      },
+      {
+        "name": "cost"
+      }
+    ],
+    "effects": {
+      "id": "6ce769e8-19c2-5cef-8619-534ee317ffe7",
+      "list": [
+        {
+          "id": "c429603e-6f9b-5b0b-acb4-f7410bda28ab",
+          "type": "firebot:conditional-effects",
+          "active": true,
+          "ifs": [
+            {
+              "id": "d03c1b8d-c6dc-55ca-a314-2a7f3affc506",
+              "conditionData": {
+                "mode": "exclusive",
+                "conditions": [
+                  {
+                    "id": "2e8b2578-7ff6-563c-ab99-4296974d088d",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$obsIsConnected",
+                    "comparisonType": "is",
+                    "rightSideValue": "true"
+                  },
+                  {
+                    "id": "01f010d5-e23a-5d23-a24c-02bd2a9737e3",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$obsSceneName",
+                    "comparisonType": "matches regex",
+                    "rightSideValue": "^(?!unknown\\b)[^\\x24]"
+                  },
+                  {
+                    "id": "e5814cf2-8751-5a32-970a-f31518cd0f8b",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$obsSceneName",
+                    "comparisonType": "does not contain (case-insensitive)",
+                    "rightSideValue": "Private"
+                  },
+                  {
+                    "id": "78d85b79-6a19-513a-a84d-32fbbc30d5b0",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$obsSceneName",
+                    "comparisonType": "does not contain (case-insensitive)",
+                    "rightSideValue": "Muted"
+                  },
+                  {
+                    "id": "6ba6c5a9-5437-5635-b623-0491302e8663",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$obsSceneName",
+                    "comparisonType": "does not contain (case-insensitive)",
+                    "rightSideValue": "Starting Soon"
+                  },
+                  {
+                    "id": "f8a3f792-9a58-5514-ae0d-efad49afc972",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$obsSceneName",
+                    "comparisonType": "does not contain (case-insensitive)",
+                    "rightSideValue": "Stream Ending"
+                  },
+                  {
+                    "id": "04c261aa-fd0b-58c5-8c29-a7e6fc577215",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$obsSceneName",
+                    "comparisonType": "does not contain (case-insensitive)",
+                    "rightSideValue": "Displayd"
+                  },
+                  {
+                    "id": "9320b2d1-95b1-541f-8d60-646a53a2f933",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$presetListArg[sceneName]",
+                    "comparisonType": "matches regex",
+                    "rightSideValue": "^(?:\\[1080p\\] Chat \\+ Cam|\\[1080p\\] Screen Share|\\[1080p\\] Screen \\+ Side)(?![\\s\\S])"
+                  }
+                ]
+              },
+              "effectData": {
+                "id": "ea2f10e0-534e-5532-ae1b-bd4a504b556a",
+                "list": [
+                  {
+                    "id": "7222f63e-d6b7-5307-87df-cd95d91c1396",
+                    "type": "ebiggz:obs-change-scene",
+                    "active": true,
+                    "sceneName": "$presetListArg[sceneName]",
+                    "custom": true
+                  },
+                  {
+                    "id": "1dadc574-6079-5063-8738-fb7139cf5e15",
+                    "type": "firebot:conditional-effects",
+                    "active": true,
+                    "ifs": [
+                      {
+                        "id": "327911f9-eb0d-5717-9379-a81eb70d4470",
+                        "conditionData": {
+                          "mode": "exclusive",
+                          "conditions": [
+                            {
+                              "id": "30f3d059-c9a2-505a-b7a3-d0e306621ac1",
+                              "type": "firebot:custom",
+                              "leftSideValue": "$presetListArg[stampCooldown]",
+                              "comparisonType": "is",
+                              "rightSideValue": "true"
+                            }
+                          ]
+                        },
+                        "effectData": {
+                          "id": "e29199c2-fa02-5e32-a0a8-cdeec0d6efc9",
+                          "list": [
+                            {
+                              "id": "c11c33a4-1980-557a-b9d4-4045446275b7",
+                              "type": "firebot:customvariable",
+                              "active": true,
+                              "name": "chatControlCooldown",
+                              "variableData": "1",
+                              "ttl": 120,
+                              "propertyPath": ""
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "1d9ad3a7-4a52-5b75-916c-b34bc3eb312b",
+                    "type": "firebot:conditional-effects",
+                    "active": true,
+                    "ifs": [
+                      {
+                        "id": "b5b6fe17-6c67-5512-aa63-d93b3bd96b75",
+                        "conditionData": {
+                          "mode": "exclusive",
+                          "conditions": [
+                            {
+                              "id": "58c7592c-c041-51c2-bdf7-7362856e7a30",
+                              "type": "firebot:custom",
+                              "leftSideValue": "$presetListArg[cost]",
+                              "comparisonType": "matches regex",
+                              "rightSideValue": "^[1-9]"
+                            },
+                            {
+                              "id": "02ad425f-baba-5e0f-bf53-7165c4253fe2",
+                              "type": "firebot:viewerroles",
+                              "leftSideValue": "",
+                              "comparisonType": "doesn't have role",
+                              "rightSideValue": "broadcaster"
+                            },
+                            {
+                              "id": "578adb10-685f-58fc-826b-8849ef18e7df",
+                              "type": "firebot:viewerroles",
+                              "leftSideValue": "",
+                              "comparisonType": "doesn't have role",
+                              "rightSideValue": "mod"
+                            }
+                          ]
+                        },
+                        "effectData": {
+                          "id": "2bdf1f55-6a78-5ec0-a161-c0d76624a64b",
+                          "list": [
+                            {
+                              "id": "a6ad37bc-a5f0-569b-bb85-18522fc343ef",
+                              "type": "firebot:currency",
+                              "active": true,
+                              "currency": "__CURRENCY_ID__",
+                              "action": "Remove",
+                              "target": "individual",
+                              "userTarget": "$username",
+                              "amount": "$presetListArg[cost]",
+                              "sendChat": false
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "sortTags": []
+  },
+  "6de84f34-a5cb-5589-b2ec-960970a67156": {
+    "id": "6de84f34-a5cb-5589-b2ec-960970a67156",
+    "name": "Chat control: set rowing goal",
+    "args": [
+      {
+        "name": "metres"
+      },
+      {
+        "name": "stampCooldown"
+      },
+      {
+        "name": "cost"
+      }
+    ],
+    "effects": {
+      "id": "bf8940e9-c159-5a24-8a11-723b6797bcbb",
+      "list": [
+        {
+          "id": "5c0d68a3-e024-515a-9c26-e82e89bf9318",
+          "type": "firebot:conditional-effects",
+          "active": true,
+          "ifs": [
+            {
+              "id": "e1e08e73-b474-5891-ba20-b996f5eb1ef3",
+              "conditionData": {
+                "mode": "exclusive",
+                "conditions": [
+                  {
+                    "id": "76480b59-363e-5fb6-bf5b-6bb2119d84d4",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$obsIsConnected",
+                    "comparisonType": "is",
+                    "rightSideValue": "true"
+                  },
+                  {
+                    "id": "964c21fb-1b96-53a3-a946-220242e58a10",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$obsSceneName",
+                    "comparisonType": "matches regex",
+                    "rightSideValue": "^(?!unknown\\b)[^\\x24]"
+                  },
+                  {
+                    "id": "83305870-3d6a-549a-8171-4c56549551e6",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$obsSceneName",
+                    "comparisonType": "does not contain (case-insensitive)",
+                    "rightSideValue": "Private"
+                  },
+                  {
+                    "id": "2038ceae-81de-511e-b5e5-55618786c8d2",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$obsSceneName",
+                    "comparisonType": "does not contain (case-insensitive)",
+                    "rightSideValue": "Muted"
+                  },
+                  {
+                    "id": "896f9686-81f1-5cee-a7ba-1251bbf8877c",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$obsSceneName",
+                    "comparisonType": "does not contain (case-insensitive)",
+                    "rightSideValue": "Starting Soon"
+                  },
+                  {
+                    "id": "4101faf9-3942-5f8b-8271-76c30919afe2",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$obsSceneName",
+                    "comparisonType": "does not contain (case-insensitive)",
+                    "rightSideValue": "Stream Ending"
+                  },
+                  {
+                    "id": "30f3779a-0dd6-5aec-b887-24c954c5150a",
+                    "type": "firebot:custom",
+                    "leftSideValue": "$obsSceneName",
+                    "comparisonType": "does not contain (case-insensitive)",
+                    "rightSideValue": "Displayd"
+                  }
+                ]
+              },
+              "effectData": {
+                "id": "015fa5de-65e9-564a-8400-3b18c98bc025",
+                "list": [
+                  {
+                    "id": "dbae3d8d-b8e9-5971-a025-9f101a23b520",
+                    "type": "firebot:conditional-effects",
+                    "active": true,
+                    "ifs": [
+                      {
+                        "id": "eea52978-d541-58e7-8efc-76624b7fe6f0",
+                        "conditionData": {
+                          "mode": "exclusive",
+                          "conditions": [
+                            {
+                              "id": "b30bed1d-217a-58aa-bbec-f0459a1eb11d",
+                              "type": "firebot:custom",
+                              "leftSideValue": "$presetListArg[metres]",
+                              "comparisonType": "does not match regex",
+                              "rightSideValue": "[^0-9]"
+                            },
+                            {
+                              "id": "7ab0914b-8385-587e-a994-ceb97b596c7f",
+                              "type": "firebot:custom",
+                              "leftSideValue": "$presetListArg[metres]",
+                              "comparisonType": "matches regex",
+                              "rightSideValue": "^[1-9][0-9]{3,4}"
+                            },
+                            {
+                              "id": "e0dffb51-ceac-5578-aeb0-ee06c3e814ab",
+                              "type": "firebot:custom",
+                              "leftSideValue": "$presetListArg[metres]",
+                              "comparisonType": "is greater than or equal to",
+                              "rightSideValue": "1000"
+                            },
+                            {
+                              "id": "a984a1e1-8d81-5c2c-bcfe-951f02662418",
+                              "type": "firebot:custom",
+                              "leftSideValue": "$presetListArg[metres]",
+                              "comparisonType": "is less than or equal to",
+                              "rightSideValue": "10000"
+                            }
+                          ]
+                        },
+                        "effectData": {
+                          "id": "67fcb308-834f-562d-95f4-a86dec1d33dd",
+                          "list": [
+                            {
+                              "id": "dbde1703-7542-523f-89e9-30f0133b1ec2",
+                              "type": "firebot:http-request",
+                              "active": true,
+                              "url": "__BRIDGE_URL__/api/options",
+                              "method": "PUT",
+                              "body": "{\"targets\": {\"distance_m\": $presetListArg[metres]}}",
+                              "headers": [
+                                {
+                                  "key": "Content-Type",
+                                  "value": "application/json"
+                                }
+                              ],
+                              "options": {
+                                "timeout": 5000,
+                                "runEffectsOnError": true
+                              },
+                              "errorEffects": {
+                                "id": "55cc0ad9-2a61-5c58-afdc-760d1e925e46",
+                                "list": [
+                                  {
+                                    "id": "69c6cdd1-a8f5-5f32-ab9a-431785c4d161",
+                                    "type": "firebot:chat",
+                                    "active": true,
+                                    "message": "The rowing feed is not reachable right now, so the goal was not changed.",
+                                    "chatter": "Streamer",
+                                    "me": false,
+                                    "sendAsReply": false
+                                  },
+                                  {
+                                    "id": "f82ec6bc-e139-5675-ba7f-86d308cbe29a",
+                                    "type": "firebot:stop-effect-execution",
+                                    "active": true,
+                                    "target": "currentList",
+                                    "bubbleStop": true
+                                  }
+                                ]
+                              }
+                            },
+                            {
+                              "id": "5bc90995-755d-513f-899a-b4629c91d982",
+                              "type": "firebot:conditional-effects",
+                              "active": true,
+                              "ifs": [
+                                {
+                                  "id": "48e3bb61-dc79-5912-a33e-5481c9bbf3a6",
+                                  "conditionData": {
+                                    "mode": "exclusive",
+                                    "conditions": [
+                                      {
+                                        "id": "f3599803-74a8-5231-9695-13cdb10f6bf3",
+                                        "type": "firebot:custom",
+                                        "leftSideValue": "$presetListArg[stampCooldown]",
+                                        "comparisonType": "is",
+                                        "rightSideValue": "true"
+                                      }
+                                    ]
+                                  },
+                                  "effectData": {
+                                    "id": "edf754fc-1ea8-5c25-8ba8-30bd631f480b",
+                                    "list": [
+                                      {
+                                        "id": "60062940-b939-5fb7-bdae-b9832cd61d09",
+                                        "type": "firebot:customvariable",
+                                        "active": true,
+                                        "name": "chatControlCooldown",
+                                        "variableData": "1",
+                                        "ttl": 120,
+                                        "propertyPath": ""
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "id": "d4641674-a6da-5b7e-968f-3da83c8f6fe1",
+                              "type": "firebot:conditional-effects",
+                              "active": true,
+                              "ifs": [
+                                {
+                                  "id": "a4dd3266-3cbd-58b8-894b-eb69e68ae816",
+                                  "conditionData": {
+                                    "mode": "exclusive",
+                                    "conditions": [
+                                      {
+                                        "id": "c070e841-50ce-5f9f-a26f-4765ce69186d",
+                                        "type": "firebot:custom",
+                                        "leftSideValue": "$presetListArg[cost]",
+                                        "comparisonType": "matches regex",
+                                        "rightSideValue": "^[1-9]"
+                                      },
+                                      {
+                                        "id": "23f0c155-d6f6-5d89-9f96-36a35086fc06",
+                                        "type": "firebot:viewerroles",
+                                        "leftSideValue": "",
+                                        "comparisonType": "doesn't have role",
+                                        "rightSideValue": "broadcaster"
+                                      },
+                                      {
+                                        "id": "64012057-0ec3-5b0a-a789-1547839dbdc3",
+                                        "type": "firebot:viewerroles",
+                                        "leftSideValue": "",
+                                        "comparisonType": "doesn't have role",
+                                        "rightSideValue": "mod"
+                                      }
+                                    ]
+                                  },
+                                  "effectData": {
+                                    "id": "04153ac7-4cf3-5687-979b-77421bb387c9",
+                                    "list": [
+                                      {
+                                        "id": "e84dd3ef-aacb-569a-b504-846b8a24379b",
+                                        "type": "firebot:currency",
+                                        "active": true,
+                                        "currency": "__CURRENCY_ID__",
+                                        "action": "Remove",
+                                        "target": "individual",
+                                        "userTarget": "$username",
+                                        "amount": "$presetListArg[cost]",
+                                        "sendChat": false
+                                      }
+                                    ]
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "id": "9a84f86a-857d-597b-b020-b637ee661906",
+                              "type": "firebot:chat",
+                              "active": true,
+                              "message": "Rowing goal set to $presetListArg[metres] m.",
+                              "chatter": "Streamer",
+                              "me": false,
+                              "sendAsReply": false
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "otherwiseEffectData": {
+                      "id": "b7c8eedc-475e-5fe1-9529-bd36fba60441",
+                      "list": [
+                        {
+                          "id": "c3dfbe4c-5d8c-5a4b-a6bf-b5d94e9cdca2",
+                          "type": "firebot:conditional-effects",
+                          "active": true,
+                          "ifs": [
+                            {
+                              "id": "8269a794-3d20-5ecc-be6f-2c2d3f329828",
+                              "conditionData": {
+                                "mode": "exclusive",
+                                "conditions": [
+                                  {
+                                    "id": "c7fd9dac-d2bf-5589-a5db-7fa2e913eb1a",
+                                    "type": "firebot:custom",
+                                    "leftSideValue": "$customVariable[chatControlRefused-$userId, null, free]",
+                                    "comparisonType": "is",
+                                    "rightSideValue": "free"
+                                  }
+                                ]
+                              },
+                              "effectData": {
+                                "id": "3e52c126-fab2-5e90-bb5f-a3c8aece38fd",
+                                "list": [
+                                  {
+                                    "id": "f51f14cc-a810-5b6f-abf8-3a58fc24af3e",
+                                    "type": "firebot:chat",
+                                    "active": true,
+                                    "message": "Pick a rowing goal from 1000 to 10000 metres, like !goal 5000.",
+                                    "chatter": "Streamer",
+                                    "me": false,
+                                    "sendAsReply": false
+                                  },
+                                  {
+                                    "id": "fa7acae8-9f87-5845-a020-9419bf0e9ffe",
+                                    "type": "firebot:customvariable",
+                                    "active": true,
+                                    "name": "chatControlRefused-$userId",
+                                    "variableData": "1",
+                                    "ttl": 30,
+                                    "propertyPath": ""
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "sortTags": []
+  }
+}

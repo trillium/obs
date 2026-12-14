@@ -1,0 +1,13 @@
+{
+  "7edf24c9-b7cf-5a2f-891c-5d2ddc5d2c57": {
+    "id": "7edf24c9-b7cf-5a2f-891c-5d2ddc5d2c57",
+    "name": "Stream Points",
+    "active": true,
+    "limit": 0,
+    "transfer": "Disallow",
+    "interval": 5,
+    "payout": 10,
+    "offline": 0,
+    "bonus": {}
+  }
+}
