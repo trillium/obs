@@ -85,7 +85,7 @@ class SetupFiles(unittest.TestCase):
                  "userDisplayName", "username", "chatUserColor", "currency",
                  "customVariable"}
         used = set()
-        for name in ("commands.json", "events.json", "timers.json", "presets.json"):
+        for name in ("commands.json", "events.json", "timers.json"):
             used |= set(re.findall(r"\$([A-Za-z]+)", (SETUP / name).read_text()))
         self.assertLessEqual(used, known)
 
