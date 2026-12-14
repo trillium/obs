@@ -10,7 +10,14 @@ Run through before every stream.
 ## Notifications
 
 - [ ] `imessage off` — disable iMessage on this Mac
-- [ ] Enable Do Not Disturb (Focus mode) for remaining apps
+- [ ] `scripts/notifications-off.sh` — kill NotificationCenter banners
+
+> Persistent disable is set via `launchctl disable gui/$UID/com.apple.notificationcenterui[.agent]`
+> (survives reboots). The script above re-kills the live agent for the current session
+> since SIP blocks `launchctl bootout`. To fully reverse: `launchctl enable …` then reboot.
+>
+> Focus mode is intentionally NOT used — it propagates to the phone and silences phone
+> notifications too, which we want to keep.
 
 ## PII Mask
 
@@ -37,4 +44,6 @@ Run through before every stream.
 
 - [ ] `stream-mode off` — resume paused services and restart the crew place
 - [ ] `imessage on` — re-enable iMessage
-- [ ] Disable Do Not Disturb
+
+> NotificationCenter stays disabled — by design (rarely useful, per Trillium).
+> To re-enable: `launchctl enable gui/$UID/com.apple.notificationcenterui.agent` then reboot.
