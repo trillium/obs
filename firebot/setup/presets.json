@@ -528,13 +528,9 @@
       "list": [
         {
           "id": "04d10204-a23e-53e3-86c6-385973814b8d",
-          "type": "firebot:run-program",
+          "type": "firebot:obs-create-recording-chapter",
           "active": true,
-          "programPath": "/usr/bin/python3",
-          "programArgs": "__HOME__/.local/share/firebot-basics/obs-chapter.py --note-urlencoded=$encodeForUrl[$presetListArg[note]]",
-          "waitForFinish": true,
-          "hideWindow": true,
-          "runDetached": false
+          "chapterName": "$presetListArg[note]"
         },
         {
           "id": "3b057b80-0a41-5460-a051-89a347c0be62",

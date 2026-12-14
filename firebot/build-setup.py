@@ -36,7 +36,6 @@ HOME_TOKEN = "__HOME__"
 ROWING_PROGRAM = "/usr/bin/python3"
 ROWING_SCRIPT = HOME_TOKEN + "/.local/share/firebot-basics/rowing-snapshot.py"
 NOW_SCRIPT = HOME_TOKEN + "/.local/share/firebot-basics/now-command.py"
-CHAPTER_SCRIPT = HOME_TOKEN + "/.local/share/firebot-basics/obs-chapter.py"
 MARK_PRESET_NAME = "Mark moment"
 
 # The control center's co-working API, on the same MacBook as Firebot.
@@ -516,22 +515,16 @@ def build_currency():
 
 
 def mark_moment_effects():
-    """Firebot runs the next effect after one fails, so the order does not
-    protect either mark; the chapter is listed first because it also works
-    while the channel is offline."""
+    """Firebot's own OBS chapter effect and Create Stream Marker. Firebot runs
+    the next effect after one fails, so a missing OBS connection or a channel
+    that is offline never stops the other mark."""
     note = "$presetListArg[note]"
     return [
         {
             "id": uid("effect:mark-obs-chapter"),
-            "type": "firebot:run-program",
+            "type": "firebot:obs-create-recording-chapter",
             "active": True,
-            "programPath": ROWING_PROGRAM,
-            # The note is URL-encoded and attached with "=" so that nothing a
-            # viewer types can change how Run Program splits the line.
-            "programArgs": "%s --note-urlencoded=$encodeForUrl[%s]" % (CHAPTER_SCRIPT, note),
-            "waitForFinish": True,
-            "hideWindow": True,
-            "runDetached": False,
+            "chapterName": note,
         },
         {
             "id": uid("effect:mark-twitch-marker"),

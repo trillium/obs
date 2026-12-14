@@ -32,7 +32,6 @@ DEFAULT_DATA = Path.home() / "Library/Application Support/Firebot/v5"
 DEFAULT_LOCK = Path.home() / ".local/state/stream-edits.lock"
 NOW_SCRIPT = "now-command.py"  # installed beside the rowing script
 SNAPSHOT_DEST = Path.home() / ".local/share/firebot-basics/rowing-snapshot.py"
-CHAPTER_DEST = Path.home() / ".local/share/firebot-basics/obs-chapter.py"
 HOME_TOKEN = "__HOME__"
 BRIDGE_TOKEN = "__BRIDGE_URL__"
 CURRENCY_TOKEN = "__CURRENCY_ID__"
@@ -282,7 +281,6 @@ def main():
                         help="the caller already holds the stream-edit lock")
     parser.add_argument("--lock-dir", type=Path, default=DEFAULT_LOCK)
     parser.add_argument("--rowing-script-dest", type=Path, default=SNAPSHOT_DEST)
-    parser.add_argument("--chapter-script-dest", type=Path, default=CHAPTER_DEST)
     parser.add_argument("--no-chat", action="store_true")
     parser.add_argument("--bridge-url", default=DEFAULT_BRIDGE_URL,
                         help="the PM5 bridge !goal sends PUT /api/options to")
@@ -318,7 +316,6 @@ def main():
                     print("would write", target)
                 print("would copy", HERE / "rowing-snapshot.py", "->", args.rowing_script_dest)
                 print("would copy", HERE / NOW_SCRIPT, "->", args.rowing_script_dest.parent / NOW_SCRIPT)
-                print("would copy", HERE / "obs-chapter.py", "->", args.chapter_script_dest)
                 return 0
             backup = backup_profile(profile, args.data_dir)
             print("backup:", backup)
@@ -330,8 +327,6 @@ def main():
             print("installed", args.rowing_script_dest)
             shutil.copy2(HERE / NOW_SCRIPT, args.rowing_script_dest.parent / NOW_SCRIPT)
             print("installed", args.rowing_script_dest.parent / NOW_SCRIPT)
-            shutil.copy2(HERE / "obs-chapter.py", args.chapter_script_dest)
-            print("installed", args.chapter_script_dest)
     except InstallError as exc:
         print("install.py: " + str(exc), file=sys.stderr)
         return 2

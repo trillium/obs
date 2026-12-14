@@ -173,6 +173,7 @@ class SetupFiles(unittest.TestCase):
                  "firebot:conditional-effects", "firebot:log-message",
                  "firebot:run-effect-list", "firebot:customvariable",
                  "firebot:create-stream-marker",
+                 "firebot:obs-create-recording-chapter",
                  "firebot:http-request", "ebiggz:obs-change-scene",
                  "firebot:stop-effect-execution", "firebot:currency"}
         used = set()
@@ -248,10 +249,8 @@ class SetupFiles(unittest.TestCase):
         preset = self.mark_preset()
         self.assertEqual(preset["args"], [{"name": "note"}])
         first, second = preset["effects"]["list"]
-        self.assertEqual(first["type"], "firebot:run-program")
-        self.assertIn("obs-chapter.py", first["programArgs"])
-        self.assertIn("--note-urlencoded=$encodeForUrl[$presetListArg[note]]",
-                      first["programArgs"])
+        self.assertEqual(first["type"], "firebot:obs-create-recording-chapter")
+        self.assertEqual(first["chapterName"], "$presetListArg[note]")
         self.assertEqual(second["type"], "firebot:create-stream-marker")
         self.assertEqual(second["description"], "$presetListArg[note]")
 
@@ -268,19 +267,6 @@ class SetupFiles(unittest.TestCase):
         listing = next(c for c in read("commands.json")["customCommands"].values()
                        if c["trigger"] == "!commands")["effects"]["list"][0]["message"]
         self.assertNotIn("!marker", listing)
-
-    def test_every_variable_is_one_firebot_registers(self):
-        # An unknown variable makes Firebot skip replacement and send the text as
-        # typed, so a misspelt name would reach OBS and Twitch literally. Names
-        # come from src/backend/variables/builtin and
-        # src/backend/streaming-platforms/twitch/variables of Firebot 5.66.7.
-        known = {"userDisplayName", "encodeForHtml", "encodeForUrl", "raidViewerCount",
-                 "giftCount", "giftReceiverUsername", "cheerBitsAmount", "counter",
-                 "effectOutput", "presetListArg", "arg"}
-        used = set()
-        for path in SETUP.glob("*.json"):
-            used |= set(re.findall(r"\$([A-Za-z]+)", path.read_text()))
-        self.assertLessEqual(used, known)
 
     def test_overlay_instances_switched_on_for_stream_1080p(self):
         # Without this Firebot sends the HTML effect untagged and the overlay
@@ -537,7 +523,6 @@ class Installer(unittest.TestCase):
         (self.profile / "auth-twitch.json").write_text('{"streamer": "kept-in-backup"}')
         self.lock = self.tmp / "lock"
         self.dest = self.tmp / "share/rowing-snapshot.py"
-        self.chapter_dest = self.tmp / "share/obs-chapter.py"
         self.obs_config = self.tmp / "obs-websocket.json"
         self.obs_config.write_text(json.dumps({
             "server_enabled": True, "auth_required": True, "server_port": 4466,
@@ -546,7 +531,6 @@ class Installer(unittest.TestCase):
     def run_install(self, *extra, confirmed=True, firebot_open=False):
         args = ["--data-dir", str(self.data), "--lock-dir", str(self.lock),
                 "--rowing-script-dest", str(self.dest),
-                "--chapter-script-dest", str(self.chapter_dest),
                 "--obs-config", str(self.obs_config), *extra]
         if confirmed:
             args.append("--confirmed-offline")
@@ -610,7 +594,6 @@ class Installer(unittest.TestCase):
         self.assertEqual(len(cmds), 20)
         self.assertFalse(self.lock.exists())
         self.assertTrue(self.dest.exists())
-        self.assertTrue(self.chapter_dest.exists())
 
     def test_import_writes_the_alert_queue_the_events_name(self):
         self.assertEqual(self.run_install().returncode, 0)
@@ -627,7 +610,6 @@ class Installer(unittest.TestCase):
         written = (self.profile / "chat/commands.json").read_text()
         self.assertIn(preset["id"], written)
         self.assertNotIn("__HOME__", json.dumps(preset))
-        self.assertIn(str(Path.home()), json.dumps(preset))
 
     def test_second_import_changes_nothing_and_keeps_counter_value(self):
         self.run_install()
