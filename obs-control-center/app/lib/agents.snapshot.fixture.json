@@ -1,0 +1,132 @@
+{
+	"workspaces": [
+		{
+			"workspace_id": "wY5",
+			"label": "obs",
+			"agent_status": "done"
+		},
+		{
+			"workspace_id": "wY7",
+			"label": "client-portal",
+			"agent_status": "done"
+		},
+		{
+			"workspace_id": "wZB",
+			"label": "stream-notes",
+			"agent_status": "done"
+		}
+	],
+	"tabs": [],
+	"panes": [
+		{
+			"pane_id": "wY7:pQ4",
+			"terminal_id": "term_66243395ff8c41",
+			"workspace_id": "wY7",
+			"tab_id": "wY7:t5Q",
+			"focused": true,
+			"agent_status": "done",
+			"revision": 193,
+			"agent": "claude",
+			"cwd": "/Users/captain/clients/acme/client-portal",
+			"foreground_cwd": "/Users/captain/clients/acme/client-portal",
+			"terminal_title": "SECRET: deploy token sk-test-123 in /Users/captain/.env",
+			"terminal_title_stripped": "SECRET: deploy token sk-test-123 in /Users/captain/.env"
+		},
+		{
+			"pane_id": "wY7:pQS",
+			"terminal_id": "term_6624339607a957",
+			"workspace_id": "wY7",
+			"tab_id": "wY7:tNB",
+			"focused": false,
+			"agent_status": "idle",
+			"revision": 34,
+			"agent": "agy",
+			"cwd": "/Users/captain/clients/acme/client-portal",
+			"foreground_cwd": "/Users/captain/clients/acme/client-portal",
+			"terminal_title": "SECRET: deploy token sk-test-123 in /Users/captain/.env",
+			"terminal_title_stripped": "SECRET: deploy token sk-test-123 in /Users/captain/.env"
+		},
+		{
+			"pane_id": "wY5:pMJ",
+			"terminal_id": "term_66243554309089c",
+			"workspace_id": "wY5",
+			"tab_id": "wY5:tJR",
+			"focused": false,
+			"agent_status": "done",
+			"revision": 34,
+			"agent": "claude",
+			"cwd": "/Users/captain/code/obs/obs-control-center",
+			"foreground_cwd": "/Users/captain/code/obs/obs-control-center",
+			"terminal_title": "SECRET: deploy token sk-test-123 in /Users/captain/.env",
+			"terminal_title_stripped": "SECRET: deploy token sk-test-123 in /Users/captain/.env"
+		},
+		{
+			"pane_id": "wY5:pHE",
+			"terminal_id": "term_66243399056fd6c",
+			"workspace_id": "wY5",
+			"tab_id": "wY5:tFY",
+			"focused": false,
+			"agent_status": "idle",
+			"revision": 19,
+			"agent": "pi",
+			"cwd": "/Users/captain/code/obs/obs-control-center",
+			"foreground_cwd": "/Users/captain/code/obs/obs-control-center",
+			"terminal_title": "SECRET: deploy token sk-test-123 in /Users/captain/.env",
+			"terminal_title_stripped": "SECRET: deploy token sk-test-123 in /Users/captain/.env"
+		},
+		{
+			"pane_id": "wZB:pG",
+			"terminal_id": "term_66243419fde2d9a",
+			"workspace_id": "wZB",
+			"tab_id": "wZB:tE",
+			"focused": false,
+			"agent_status": "done",
+			"revision": 27,
+			"agent": "claude",
+			"cwd": "/Users/captain/notes",
+			"foreground_cwd": "/Users/captain/notes",
+			"terminal_title": "SECRET: deploy token sk-test-123 in /Users/captain/.env",
+			"terminal_title_stripped": "SECRET: deploy token sk-test-123 in /Users/captain/.env"
+		},
+		{
+			"pane_id": "wY7:p17Y",
+			"terminal_id": "term_66243396029142",
+			"workspace_id": "wY7",
+			"tab_id": "wY7:t5Q",
+			"focused": false,
+			"agent_status": "unknown",
+			"revision": 1,
+			"cwd": "/Users/captain/clients/acme/client-portal",
+			"foreground_cwd": "/Users/captain/clients/acme/client-portal",
+			"terminal_title": "SECRET: deploy token sk-test-123 in /Users/captain/.env",
+			"terminal_title_stripped": "SECRET: deploy token sk-test-123 in /Users/captain/.env"
+		},
+		{
+			"pane_id": "wY7:p5E",
+			"terminal_id": "term_66243396034593",
+			"workspace_id": "wY7",
+			"tab_id": "wY7:t4T",
+			"focused": false,
+			"agent_status": "unknown",
+			"revision": 1,
+			"cwd": "/Users/captain/clients/acme/client-portal",
+			"foreground_cwd": "/Users/captain/clients/acme/client-portal",
+			"terminal_title": "SECRET: deploy token sk-test-123 in /Users/captain/.env",
+			"terminal_title_stripped": "SECRET: deploy token sk-test-123 in /Users/captain/.env"
+		},
+		{
+			"pane_id": "wY7:pF4",
+			"terminal_id": "term_66243396063974",
+			"workspace_id": "wY7",
+			"tab_id": "wY7:tD7",
+			"focused": false,
+			"agent_status": "unknown",
+			"revision": 1,
+			"cwd": "/Users/captain/clients/acme/client-portal",
+			"foreground_cwd": "/Users/captain/clients/acme/client-portal",
+			"terminal_title": "SECRET: deploy token sk-test-123 in /Users/captain/.env",
+			"terminal_title_stripped": "SECRET: deploy token sk-test-123 in /Users/captain/.env"
+		}
+	],
+	"selected_pane_id": "wY7:pQ4"
+}

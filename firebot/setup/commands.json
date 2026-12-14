@@ -24,7 +24,7 @@
             "id": "03a52834-a687-569b-801a-7c70608bbe60",
             "type": "firebot:chat",
             "active": true,
-            "message": "Chat commands: !cam (50), !chat (50), !clear, !code (50), !commands, !done, !drop, !goal (100), !lurk, !mytask, !rowing, !socials, !task, !timer, !uptime, !voice. Prices are in Stream Points, earned by watching: check yours with !stream-points.",
+            "message": "Chat commands: !cam (50), !chat (50), !clear, !code (50), !commands, !done, !drop, !goal (100), !lurk, !mytask, !now, !project, !rowing, !socials, !task, !timer, !uptime, !voice. Prices are in Stream Points, earned by watching: check yours with !stream-points.",
             "chatter": "Streamer",
             "me": false,
             "sendAsReply": false
@@ -192,6 +192,115 @@
           },
           {
             "id": "88d564b6-2e41-532d-9f13-60bb711bdd1d",
+            "type": "firebot:chat",
+            "active": true,
+            "message": "$effectOutput[programResponse]",
+            "chatter": "Streamer",
+            "me": false,
+            "sendAsReply": false
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    },
+    "eede984b-9d03-54a4-9114-63413fa8aa09": {
+      "id": "eede984b-9d03-54a4-9114-63413fa8aa09",
+      "name": "now",
+      "type": "custom",
+      "active": true,
+      "trigger": "!now",
+      "description": "Streamer only: sets the line on the Now working on overlay",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 3,
+        "user": 0
+      },
+      "effects": {
+        "id": "436df40f-23ad-5889-bbe9-b9e2b3fdbf28",
+        "list": [
+          {
+            "id": "f45e6172-abbf-5a32-8faf-ba96885ebf02",
+            "type": "firebot:run-program",
+            "active": true,
+            "programPath": "/usr/bin/python3",
+            "programArgs": "__HOME__/.local/share/firebot-basics/now-command.py set $encodeForUrl[$arg[all]]",
+            "waitForFinish": true,
+            "hideWindow": true,
+            "runDetached": false
+          },
+          {
+            "id": "aaa1a018-daeb-540a-aef0-4b44c9e58af4",
+            "type": "firebot:chat",
+            "active": true,
+            "message": "$effectOutput[programResponse]",
+            "chatter": "Streamer",
+            "me": false,
+            "sendAsReply": false
+          }
+        ]
+      },
+      "restrictionData": {
+        "restrictions": [
+          {
+            "id": "af225363-895c-52a7-9b6d-12246ddeca92",
+            "type": "firebot:permissions",
+            "mode": "roles",
+            "roleIds": [
+              "broadcaster"
+            ]
+          }
+        ],
+        "mode": "all"
+      },
+      "aliases": [],
+      "subCommands": [],
+      "sortTags": [],
+      "count": 0
+    },
+    "e0096f0e-68ff-5b9e-9cf2-5c209df2ff44": {
+      "id": "e0096f0e-68ff-5b9e-9cf2-5c209df2ff44",
+      "name": "project",
+      "type": "custom",
+      "active": true,
+      "trigger": "!project",
+      "description": "What the streamer says they are working on",
+      "autoDeleteTrigger": false,
+      "scanWholeMessage": false,
+      "treatQuotedTextAsSingleArg": false,
+      "ignoreBot": true,
+      "ignoreStreamer": false,
+      "ignoreWhispers": true,
+      "cooldown": {
+        "global": 10,
+        "user": 30
+      },
+      "effects": {
+        "id": "e3e0a213-8f81-565c-83ca-ae3c7ffb0394",
+        "list": [
+          {
+            "id": "6400136f-db34-58fe-9035-325a590fb25f",
+            "type": "firebot:run-program",
+            "active": true,
+            "programPath": "/usr/bin/python3",
+            "programArgs": "__HOME__/.local/share/firebot-basics/now-command.py show",
+            "waitForFinish": true,
+            "hideWindow": true,
+            "runDetached": false
+          },
+          {
+            "id": "31a2dc11-0459-5bc2-b11b-7bfb27f82fec",
             "type": "firebot:chat",
             "active": true,
             "message": "$effectOutput[programResponse]",

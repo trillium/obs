@@ -25,7 +25,11 @@ Keeps the speaker sharp and blurs the rest of a webcam source. The **Person Blur
 
 ### `firebot` — Alerts, Chat Commands, a Timer and Chat Control of OBS
 
-Setup files and an importer for Firebot's follow/raid alerts, `!socials`, `!commands`, `!lurk`, `!rowing`, `!voice`, a rotating chat timer, and `!cam`, `!code`, `!chat` and `!goal`, which let viewers spend Firebot points to switch scenes and set the rowing goal (guarded against private scenes). See [firebot/README.md](firebot/README.md).
+Setup files and an importer for Firebot's follow/raid alerts, `!socials`, `!commands`, `!lurk`, `!rowing`, `!voice`, `!now`, `!project`, a rotating chat timer, and `!cam`, `!code`, `!chat` and `!goal`, which let viewers spend Firebot points to switch scenes and set the rowing goal (guarded against private scenes). See [firebot/README.md](firebot/README.md).
+
+### `obs-control-center` — the `/now` overlay
+
+`/now` is a 440x146 browser source for the slot under the code in Screen + Side. It shows one line from `GET`/`POST /api/now` (up to 80 characters, kept in `~/.local/state/obs-control-center/now.json`, or `OCC_NOW_FILE`; POST accepts only requests that name this machine: a loopback Host, no proxy header, a loopback Origin when one is sent. That stops other machines using the LAN address and web pages in a browser, but a machine on the LAN or tailnet that forges its Host header still gets through, since the framework gives handlers no socket peer) and each agent (claude, pi, agy) as working, waiting or idle. Agent status is read server-side from the herdr web bridge (`HERDR_BRIDGE_URL`, default `http://127.0.0.1:8787`; the page shows every agent offline when it is down). A project name appears next to an agent only when it matches one of the `OCC_GITHUB_OWNER` account's public GitHub repositories (list refreshed hourly); pane text, titles, folders and branches never leave the server.
 
 ### `obs-zoom` — Zoom to the cursor
 
