@@ -32,6 +32,11 @@ DEFAULT_DATA = Path.home() / "Library/Application Support/Firebot/v5"
 DEFAULT_LOCK = Path.home() / ".local/state/stream-edits.lock"
 SNAPSHOT_DEST = Path.home() / ".local/share/firebot-basics/rowing-snapshot.py"
 HOME_TOKEN = "__HOME__"
+BRIDGE_TOKEN = "__BRIDGE_URL__"
+CURRENCY_TOKEN = "__CURRENCY_ID__"
+DEFAULT_BRIDGE_URL = "http://mini1.hippo-tilapia.ts.net:8765"
+DEFAULT_OBS_CONFIG = (Path.home() / "Library/Application Support/obs-studio"
+                      / "plugin_config/obs-websocket/config.json")
 FIREBOT_BINARY = "Firebot.app/Contents/MacOS/Firebot v5"
 
 
@@ -58,14 +63,44 @@ def silence_chat(node):
     return node
 
 
-def replace_home(node, home):
+def replace_tokens(node, tokens):
     if isinstance(node, str):
-        return node.replace(HOME_TOKEN, home)
+        for token, value in tokens.items():
+            node = node.replace(token, value)
+        return node
     if isinstance(node, dict):
-        return {k: replace_home(v, home) for k, v in node.items()}
+        return {k: replace_tokens(v, tokens) for k, v in node.items()}
     if isinstance(node, list):
-        return [replace_home(v, home) for v in node]
+        return [replace_tokens(v, tokens) for v in node]
     return node
+
+
+def read_obs_websocket(config_path):
+    """obs-websocket's own settings as Firebot's OBS integration takes them.
+
+    The password is read from OBS's config and goes only into the returned
+    dict, which build_plan writes to the profile's integrations.json (Firebot
+    keeps integration settings there). It is never printed or logged here."""
+    try:
+        config = json.loads(Path(config_path).read_text())
+    except (OSError, ValueError) as exc:
+        raise InstallError("cannot read the obs-websocket config at %s (%s)"
+                           % (config_path, type(exc).__name__))
+    if not config.get("server_enabled"):
+        raise InstallError("obs-websocket's server is switched off in OBS")
+    if not config.get("auth_required") or not config.get("server_password"):
+        raise InstallError("obs-websocket has no password set; set one in OBS "
+                           "(Tools > WebSocket Server Settings) so Firebot can sign in")
+    return {"websocketSettings": {"ipAddress": "127.0.0.1",
+                                  "port": int(config.get("server_port", 4455)),
+                                  "password": config["server_password"]},
+            "misc": {"logging": False}}
+
+
+def merge_integrations(existing, obs_settings):
+    merged = copy.deepcopy(existing)
+    merged["OBS"] = {**merged.get("OBS", {}), "userSettings": obs_settings, "linked": True}
+    return merged
 
 
 def merge_commands(existing, incoming):
@@ -116,6 +151,24 @@ def merge_by_id(existing, incoming):
     return {**existing, **incoming}
 
 
+def merge_currency(existing, incoming):
+    """Add our currency unless the profile already has one by that name; the
+    commands then use the profile's own (see currency_id)."""
+    merged = dict(existing)
+    for cid, currency in incoming.items():
+        if not any(c.get("name") == currency["name"] for c in existing.values()):
+            merged[cid] = currency
+    return merged
+
+
+def currency_id(existing, incoming):
+    (ours,) = incoming.values()
+    for cid, currency in existing.items():
+        if currency.get("name") == ours["name"]:
+            return cid
+    return ours["id"]
+
+
 def merge_counters(existing, incoming):
     merged = dict(existing)
     names = {c.get("name"): cid for cid, c in existing.items()}
@@ -131,7 +184,7 @@ def merge_counters(existing, incoming):
     return merged
 
 
-def build_plan(profile, no_chat, home):
+def build_plan(profile, no_chat, tokens, obs_settings=None):
     """(target path, merged content) for every file this import touches."""
     plan = []
     specs = [
@@ -141,13 +194,24 @@ def build_plan(profile, no_chat, home):
         ("timers.json", profile / "timers.json", {}, merge_by_id),
         ("counters.json", profile / "counters/counters.json", {}, merge_counters),
         ("settings.json", profile / "settings.json", {}, merge_settings),
+        ("presets.json", profile / "effects/preset-effect-lists.json", {}, merge_by_id),
+        ("currency.json", profile / "currency/currency.json", {}, merge_currency),
     ]
+    # The commands and presets name the currency by id, so settle which one
+    # (ours, or one the profile already has under that name) before the rest.
+    currency_target = profile / "currency/currency.json"
+    incoming_currency = json.loads((SETUP / "currency.json").read_text())
+    tokens = {**tokens, CURRENCY_TOKEN: currency_id(load(currency_target, {}),
+                                                    incoming_currency)}
     for name, target, default, merge in specs:
         incoming = json.loads((SETUP / name).read_text())
         if no_chat:
             incoming = silence_chat(incoming)
-        incoming = replace_home(incoming, home)
+        incoming = replace_tokens(incoming, tokens)
         plan.append((target, merge(load(target, default), incoming)))
+    if obs_settings is not None:
+        target = profile / "integrations.json"
+        plan.append((target, merge_integrations(load(target, {}), obs_settings)))
     return plan
 
 
@@ -197,7 +261,11 @@ def backup_profile(profile, data_dir):
 def write_json(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=4, ensure_ascii=False) + "\n")
+    # The temp file is private from its first byte: integrations.json holds
+    # the OBS password.
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(json.dumps(data, indent=4, ensure_ascii=False) + "\n")
     os.replace(tmp, path)
 
 
@@ -213,6 +281,12 @@ def main():
     parser.add_argument("--lock-dir", type=Path, default=DEFAULT_LOCK)
     parser.add_argument("--rowing-script-dest", type=Path, default=SNAPSHOT_DEST)
     parser.add_argument("--no-chat", action="store_true")
+    parser.add_argument("--bridge-url", default=DEFAULT_BRIDGE_URL,
+                        help="the PM5 bridge !goal sends PUT /api/options to")
+    parser.add_argument("--obs-config", type=Path, default=DEFAULT_OBS_CONFIG,
+                        help="obs-websocket's config.json, where the password is read")
+    parser.add_argument("--no-obs", action="store_true",
+                        help="leave Firebot's OBS integration settings alone")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
@@ -232,7 +306,10 @@ def main():
             if firebot_running():
                 raise InstallError("Firebot is running; quit it first (it rewrites its "
                                    "files on exit)")
-            plan = build_plan(profile, args.no_chat, home)
+            obs_settings = None if args.no_obs else read_obs_websocket(args.obs_config)
+            plan = build_plan(profile, args.no_chat,
+                              {HOME_TOKEN: home, BRIDGE_TOKEN: args.bridge_url.rstrip("/")},
+                              obs_settings)
             if args.dry_run:
                 for target, _ in plan:
                     print("would write", target)
