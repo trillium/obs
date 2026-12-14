@@ -167,8 +167,13 @@ class SetupFiles(unittest.TestCase):
             self.assertEqual(counter[key]["list"], [])
 
     def test_effect_types_are_ids_firebot_5_66_7_registers(self):
-        # Typed from the "Registered Effect firebot:..." lines of Firebot 5.66.7's
-        # log; an unknown id is skipped at run time ("Effect definition not found").
+        # An unknown id is skipped at run time ("Effect definition not found").
+        # Ids are typed from the "Registered Effect firebot:..." lines of Firebot
+        # 5.66.7's log, except two read from its source instead:
+        # firebot:create-stream-marker
+        # (src/backend/streaming-platforms/twitch/effects/create-stream-marker.ts) and
+        # firebot:obs-create-recording-chapter
+        # (src/backend/integrations/builtin/obs/effects/create-recording-chapter.ts).
         known = {"firebot:chat", "firebot:html", "firebot:run-program",
                  "firebot:runcommand", "firebot:update-counter",
                  "firebot:conditional-effects", "firebot:log-message",
