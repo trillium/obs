@@ -83,9 +83,10 @@ class SetupFiles(unittest.TestCase):
         known = {"arg", "cheerBitsAmount", "counter", "effectOutput", "encodeForHtml",
                  "encodeForUrl", "giftCount", "giftReceiverUsername", "raidViewerCount",
                  "userDisplayName", "username", "chatUserColor", "currency",
-                 "customVariable"}
+                 "customVariable", "obsIsConnected", "obsSceneName", "presetListArg",
+                 "userId"}
         used = set()
-        for name in ("commands.json", "events.json", "timers.json"):
+        for name in ("commands.json", "events.json", "timers.json", "presets.json"):
             used |= set(re.findall(r"\$([A-Za-z]+)", (SETUP / name).read_text()))
         self.assertLessEqual(used, known)
 
