@@ -57,7 +57,7 @@ Chat control).
   types reaches the program's argument parsing. Text is one line of at most
   80 characters. The importer copies the script beside `rowing-snapshot.py`.
 - **Timer** runs only while live (`onlyWhenLive`), so it never posts offline.
-- Commands have a 10-15 second shared cooldown and a 30 second per-viewer one, except `!now` (3 seconds shared, none per viewer; only the streamer can use it), the co-working commands (0-2 seconds shared and 0-10 seconds per viewer) and the four chat-control commands, which use the shared 2-minute cooldown described under Chat control.
+- Commands have a 10-15 second shared cooldown and a 30 second per-viewer one, except `!now` (3 seconds shared, none per viewer; only the streamer can use it), `!marker` (5 seconds shared and per viewer; only the broadcaster and mods can use it), the co-working commands (0-2 seconds shared and 0-10 seconds per viewer) and the four chat-control commands, which use the shared 2-minute cooldown described under Chat control.
 
 ## Co-working
 
@@ -189,7 +189,8 @@ every overlay effect you add that instance.
 
 `--no-chat` imports a chat-silent copy (every Chat effect becomes a log line)
 for local tests, with `--data-dir` pointing at a scratch copy of the data
-folder. Quit every Firebot before each import, then launch a test Firebot against it with a dummy first argument, because
+folder and `--rowing-script-dest` at a scratch path (the helper scripts are
+copied there, not over the ones in `~/.local/share/firebot-basics`). Quit every Firebot before each import, then launch a test Firebot against it with a dummy first argument, because
 Firebot skips the first one:
 
 ```bash
@@ -210,8 +211,11 @@ profile.
   by swapping in literals or by Firebot's Events tab "test" button.
 - Mark moment preset (run in Firebot's own engine): import with `--no-chat`
   into a scratch data folder that has no `auth-twitch.json`, set
-  `webServerPort` in its `settings.json` to a free port, give `--obs-config`
-  a stand-in obs-websocket's port and password, and start a second Firebot
+  `webServerPort` in its `settings.json` to a free port, pass
+  `--rowing-script-dest` with a scratch path and `--obs-config` with a scratch
+  `config.json` for a stand-in obs-websocket (`server_enabled` and
+  `auth_required` true, plus its `server_port` and `server_password`; the
+  import refuses otherwise), and start a second Firebot
   beside the real one with both `--fbuser-data-directory=<scratch>` and
   `--user-data-dir=<other scratch>` (the second flag is what gets past
   Firebot's single-instance lock). Then
