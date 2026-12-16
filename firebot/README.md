@@ -5,12 +5,12 @@ the script that imports them. Nothing here holds a token or key.
 
 | File | What it is |
 | --- | --- |
-| `setup/commands.json` | Custom commands `!commands`, `!socials`, `!discord`, `!lurk`, `!rowing`, `!voice`, `!now`, `!project`, the chat-control commands `!cam`, `!code`, `!chat` and `!goal`, and an override that turns Firebot's own `!commands` off |
+| `setup/commands.json` | Custom commands `!commands`, `!socials`, `!discord`, `!lurk`, `!rowing`, `!voice`, `!now`, `!project`, the chat-control commands `!cam`, `!code`, `!chat` and `!goal`, the mod-only `!marker`, and an override that turns Firebot's own `!commands` off |
 | `setup/events.json` | Overlay alerts for follow, raid, sub, gift (community and single) and cheer |
 | `setup/effectqueues.json` | One effect queue that runs the alerts one after another, so banners never cover each other |
 | `setup/timers.json` | One timer: every 20 minutes, after at least 10 chat lines, rotates `!socials` and `!commands` |
 | `setup/counters.json` | The counter that remembers which one the timer posted last |
-| `setup/presets.json` | Two Firebot preset effect lists, `Chat control: switch scene` and `Chat control: set rowing goal`, that `!cam`, `!code`, `!chat` and `!goal` run |
+| `setup/presets.json` | Three Firebot preset effect lists: `Chat control: switch scene` and `Chat control: set rowing goal`, that `!cam`, `!code`, `!chat` and `!goal` run, and `Mark moment` (an OBS recording chapter, then Create Stream Marker) |
 | `setup/currency.json` | The `Stream Points` currency viewers earn by watching and spend on chat control |
 | `setup/settings.json` | Switches overlay instances on so alerts reach the `Stream 1080p` overlay |
 | (in `commands.json`, `events.json`) | Co-working commands `!timer`, `!task`, `!done`, `!drop`, `!mytask`, `!clear`, and a stream-online event that resets the co-working page; see Co-working below |
@@ -20,6 +20,7 @@ the script that imports them. Nothing here holds a token or key.
 | `install.py` | Imports the setup into a profile |
 | `tests/` | `python3 firebot/tests/test_firebot_setup.py` |
 
+`!marker [note]` is for the broadcaster and mods; it is left out of the public `!commands` list.
 `!uptime` is Firebot's own command and stays as it is.
 
 `install.py` also connects Firebot's OBS integration to obs-websocket (see
@@ -56,7 +57,7 @@ Chat control).
   types reaches the program's argument parsing. Text is one line of at most
   80 characters. The importer copies the script beside `rowing-snapshot.py`.
 - **Timer** runs only while live (`onlyWhenLive`), so it never posts offline.
-- Commands have a 10-15 second shared cooldown and a 30 second per-viewer one, except `!now` (3 seconds shared, none per viewer; only the streamer can use it), the co-working commands (0-2 seconds shared and 0-10 seconds per viewer) and the four chat-control commands, which use the shared 2-minute cooldown described under Chat control.
+- Commands have a 10-15 second shared cooldown and a 30 second per-viewer one, except `!now` (3 seconds shared, none per viewer; only the streamer can use it), `!marker` (5 seconds shared and per viewer; only the broadcaster and mods can use it), the co-working commands (0-2 seconds shared and 0-10 seconds per viewer) and the four chat-control commands, which use the shared 2-minute cooldown described under Chat control.
 
 ## Co-working
 
@@ -129,6 +130,29 @@ By hand: `curl -X POST 'localhost:7400/api/cowork?action=start&format=text'`.
   scene is renamed, change `CHAT_SCENES` in `build-setup.py`, rebuild and import
   again.
 
+## Marking moments
+
+The `Mark moment` preset takes one argument, `note`, and runs two effects:
+
+1. Firebot's own Create OBS Recording Chapter Marker effect, named after the
+   note (an empty note becomes "Marked moment", since OBS refuses an empty
+   name). It uses Firebot's OBS
+   connection, which the import sets up (see Chat control of OBS). It works
+   while the channel is offline; a failed effect does not stop the next one.
+2. Create Stream Marker with the note as its description. Twitch accepts this
+   only while live, and only with Store past broadcasts switched on.
+
+`!marker [note]` runs the preset for the broadcaster and mods (5 s cooldown).
+Run the preset from Firebot's Effects tab to mark without chat.
+
+**Recording format.** OBS writes chapters only in Hybrid MP4 or Hybrid MOV: Settings >
+Output > Recording > Recording Format. In MKV, FLV, plain MP4 or plain MOV OBS
+refuses the chapter request, and Firebot logs the failure. The Twitch marker is
+unaffected.
+
+`scripts/stream-markers` turns the marks into lists and clips after the stream;
+see the README at the top of the repo.
+
 ## Importing
 
 Do this only when **not live**, with **Firebot quit**.
@@ -165,7 +189,8 @@ every overlay effect you add that instance.
 
 `--no-chat` imports a chat-silent copy (every Chat effect becomes a log line)
 for local tests, with `--data-dir` pointing at a scratch copy of the data
-folder. Quit every Firebot before each import, then launch a test Firebot against it with a dummy first argument, because
+folder and `--rowing-script-dest` at a scratch path (the helper scripts are
+copied there, not over the ones in `~/.local/share/firebot-basics`). Quit every Firebot before each import, then launch a test Firebot against it with a dummy first argument, because
 Firebot skips the first one:
 
 ```bash
@@ -184,6 +209,19 @@ profile.
   `Stream 1080p` overlay open. That API runs effects as an API trigger, where
   event-only variables such as `$raidViewerCount` are refused, so test those
   by swapping in literals or by Firebot's Events tab "test" button.
+- Mark moment preset (run in Firebot's own engine): import with `--no-chat`
+  into a scratch data folder that has no `auth-twitch.json`, set
+  `webServerPort` in its `settings.json` to a free port, pass
+  `--rowing-script-dest` with a scratch path and `--obs-config` with a scratch
+  `config.json` for a stand-in obs-websocket (`server_enabled` and
+  `auth_required` true, plus its `server_port` and `server_password`; the
+  import refuses otherwise), and start a second Firebot
+  beside the real one with both `--fbuser-data-directory=<scratch>` and
+  `--user-data-dir=<other scratch>` (the second flag is what gets past
+  Firebot's single-instance lock). Then
+  `POST /api/v1/effects/preset/<id>` with `{"username": "x", "args": {"note": "..."}}`
+  should send `CreateRecordChapter` carrying the note, and the log should
+  show Create Stream Marker skipped for lack of a Twitch sign-in.
 - Timer: a copy with `interval` 10, `requiredChatLines` 0 and `onlyWhenLive`
   false should alternate the two messages in the log.
 

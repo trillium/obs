@@ -61,7 +61,7 @@ class SetupFiles(unittest.TestCase):
         self.assertEqual(triggers, {"!commands", "!socials", "!discord", "!lurk",
                                     "!rowing", "!voice", "!timer", "!task", "!done",
                                     "!drop", "!mytask", "!clear",
-                                    "!cam", "!code", "!chat", "!goal", "!now", "!project"})
+                                    "!cam", "!code", "!chat", "!goal", "!now", "!project", "!marker"})
         self.assertNotIn("firebot:uptime", commands["systemCommandOverrides"])
 
     def test_now_is_streamer_only_and_project_is_for_anyone(self):
@@ -80,7 +80,8 @@ class SetupFiles(unittest.TestCase):
     def test_every_variable_is_one_firebot_5_66_7_registers(self):
         # Typed from Firebot's replace-variable list; an unknown name makes
         # Firebot's parser throw "unknown variable" and keep the raw text.
-        known = {"arg", "cheerBitsAmount", "counter", "effectOutput", "encodeForHtml",
+        # "if" is expressionish's own, not a Firebot variable.
+        known = {"if", "arg", "cheerBitsAmount", "counter", "effectOutput", "encodeForHtml",
                  "encodeForUrl", "giftCount", "giftReceiverUsername", "raidViewerCount",
                  "userDisplayName", "username", "chatUserColor", "currency",
                  "customVariable", "obsIsConnected", "obsSceneName", "presetListArg",
@@ -166,12 +167,19 @@ class SetupFiles(unittest.TestCase):
             self.assertEqual(counter[key]["list"], [])
 
     def test_effect_types_are_ids_firebot_5_66_7_registers(self):
-        # Typed from the "Registered Effect firebot:..." lines of Firebot 5.66.7's
-        # log; an unknown id is skipped at run time ("Effect definition not found").
+        # An unknown id is skipped at run time ("Effect definition not found").
+        # Ids are typed from the "Registered Effect firebot:..." lines of Firebot
+        # 5.66.7's log, except two read from its source instead:
+        # firebot:create-stream-marker
+        # (src/backend/streaming-platforms/twitch/effects/create-stream-marker.ts) and
+        # firebot:obs-create-recording-chapter
+        # (src/backend/integrations/builtin/obs/effects/create-recording-chapter.ts).
         known = {"firebot:chat", "firebot:html", "firebot:run-program",
                  "firebot:runcommand", "firebot:update-counter",
                  "firebot:conditional-effects", "firebot:log-message",
                  "firebot:run-effect-list", "firebot:customvariable",
+                 "firebot:create-stream-marker",
+                 "firebot:obs-create-recording-chapter",
                  "firebot:http-request", "ebiggz:obs-change-scene",
                  "firebot:stop-effect-execution", "firebot:currency"}
         used = set()
@@ -238,6 +246,34 @@ class SetupFiles(unittest.TestCase):
         urls = [n["url"] for n in walk(event) if isinstance(n, dict) and "url" in n]
         self.assertEqual(len(urls), 1)
         self.assertIn("action=reset", urls[0])
+
+    def mark_preset(self):
+        return next(p for p in read("presets.json").values() if p["name"] == "Mark moment")
+
+    def test_mark_moment_preset_makes_the_chapter_then_the_twitch_marker(self):
+        # Task goal: one action marks Twitch and the local recording.
+        preset = self.mark_preset()
+        self.assertEqual(preset["args"], [{"name": "note"}])
+        first, second = preset["effects"]["list"]
+        self.assertEqual(first["type"], "firebot:obs-create-recording-chapter")
+        self.assertEqual(first["chapterName"],
+                         "$if[$presetListArg[note] exists, $presetListArg[note], Marked moment]")
+        self.assertEqual(second["type"], "firebot:create-stream-marker")
+        self.assertEqual(second["description"], "$presetListArg[note]")
+
+    def test_marker_command_runs_the_preset_for_broadcaster_and_mods_only(self):
+        cmds = read("commands.json")["customCommands"].values()
+        marker = next(c for c in cmds if c["trigger"] == "!marker")
+        (run,) = marker["effects"]["list"]
+        self.assertEqual((run["type"], run["listType"], run["presetListId"]),
+                         ("firebot:run-effect-list", "preset", self.mark_preset()["id"]))
+        self.assertEqual(run["presetListArgs"], {"note": "$arg[all]"})
+        (restriction,) = marker["restrictionData"]["restrictions"]
+        self.assertEqual(restriction["type"], "firebot:permissions")
+        self.assertEqual(sorted(restriction["roleIds"]), ["broadcaster", "mod"])
+        listing = next(c for c in read("commands.json")["customCommands"].values()
+                       if c["trigger"] == "!commands")["effects"]["list"][0]["message"]
+        self.assertNotIn("!marker", listing)
 
     def test_overlay_instances_switched_on_for_stream_1080p(self):
         # Without this Firebot sends the HTML effect untagged and the overlay
@@ -428,7 +464,8 @@ class ChatControl(unittest.TestCase):
             self.assertEqual(run["presetListArgs"]["cost"], str(price))
 
     def test_points_are_taken_only_after_the_call_went_through_and_never_from_mods(self):
-        for preset in read("presets.json").values():
+        for preset in (p for p in read("presets.json").values()
+                       if p["name"].startswith("Chat control:")):
             charges = [n for n in walk(preset) if isinstance(n, dict)
                        and n.get("type") == "firebot:currency"]
             (charge,) = charges
@@ -561,7 +598,7 @@ class Installer(unittest.TestCase):
         self.assertTrue((backups[0] / "auth-twitch.json").exists())
         cmds = json.loads((self.profile / "chat/commands.json").read_text())["customCommands"]
         self.assertIn("mine", cmds)  # the streamer's own command survives
-        self.assertEqual(len(cmds), 19)
+        self.assertEqual(len(cmds), 20)
         self.assertFalse(self.lock.exists())
         self.assertTrue(self.dest.exists())
 
@@ -571,6 +608,15 @@ class Installer(unittest.TestCase):
         events = json.loads((self.profile / "events/events.json").read_text())["mainEvents"]
         alerts = [e for e in events if e["eventId"] != "stream-online"]
         self.assertEqual({e["effects"]["queue"] for e in alerts}, {queue["id"]})
+
+    def test_import_writes_the_preset_where_firebot_reads_presets(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        presets = json.loads(
+            (self.profile / "effects/preset-effect-lists.json").read_text())
+        (preset,) = [p for p in presets.values() if p["name"] == "Mark moment"]
+        written = (self.profile / "chat/commands.json").read_text()
+        self.assertIn(preset["id"], written)
+        self.assertNotIn("__HOME__", json.dumps(preset))
 
     def test_second_import_changes_nothing_and_keeps_counter_value(self):
         self.run_install()

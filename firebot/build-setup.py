@@ -36,6 +36,7 @@ HOME_TOKEN = "__HOME__"
 ROWING_PROGRAM = "/usr/bin/python3"
 ROWING_SCRIPT = HOME_TOKEN + "/.local/share/firebot-basics/rowing-snapshot.py"
 NOW_SCRIPT = HOME_TOKEN + "/.local/share/firebot-basics/now-command.py"
+MARK_PRESET_NAME = "Mark moment"
 
 # The control center's co-working API, on the same MacBook as Firebot.
 COWORK_URL = "http://localhost:7400/api/cowork"
@@ -513,8 +514,35 @@ def build_currency():
     }}
 
 
+def mark_moment_effects():
+    """Firebot's own OBS chapter effect and Create Stream Marker. Firebot runs
+    the next effect after one fails, so a missing OBS connection or a channel
+    that is offline never stops the other mark."""
+    note = "$presetListArg[note]"
+    return [
+        {
+            "id": uid("effect:mark-obs-chapter"),
+            "type": "firebot:obs-create-recording-chapter",
+            "active": True,
+            # An empty chapterName is refused by obs-websocket, so a bare
+            # !marker falls back to the name stream-markers also defaults to.
+            "chapterName": "$if[%s exists, %s, Marked moment]" % (note, note),
+        },
+        {
+            "id": uid("effect:mark-twitch-marker"),
+            "type": "firebot:create-stream-marker",
+            "active": True,
+            "description": note,
+        },
+    ]
+
+
+def mark_preset():
+    return preset(MARK_PRESET_NAME, ["note"], mark_moment_effects())
+
+
 def build_presets():
-    presets = [switch_scene_preset(), set_goal_preset()]
+    presets = [switch_scene_preset(), set_goal_preset(), mark_preset()]
     return {p["id"]: p for p in presets}
 
 
@@ -608,6 +636,12 @@ def build_commands():
         % (GOAL_MIN_M, GOAL_MAX_M, COST_GOAL, CURRENCY_NAME),
         goal_preset, {"metres": "$arg[0]", "stampCooldown": "true"}, COST_GOAL))
 
+    marker = custom_command(
+        "marker", "!marker",
+        "Marks a moment on Twitch and in the OBS recording; broadcaster and mods only",
+        [run_preset_effect("marker", mark_preset(), {"note": "$arg[all]"})],
+        user_cooldown=5, global_cooldown=5, restriction=MODS_ONLY["restrictions"][0])
+
     # The chat-list text is built after the commands below so it only names
     # commands that are active (no pointer to the inactive !discord).
     commands = [
@@ -633,7 +667,10 @@ def build_commands():
         custom_command("voice", "!voice", "What Talon is and how the streamer uses it",
                        [chat("voice", voice)]),
     ] + cowork_commands() + control
-    active_triggers = ["!commands"] + [c["trigger"] for c in commands if c["active"]]
+    # !marker is for mods, so the public list leaves it out.
+    commands.append(marker)
+    active_triggers = ["!commands"] + [c["trigger"] for c in commands
+                                       if c["active"] and c is not marker]
     active_triggers.append("!uptime")
     # Chat control costs points and a short viewer gets no reply, so this line
     # is where a viewer learns the price and how to check their balance.
