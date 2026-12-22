@@ -80,7 +80,7 @@ machine spends its cores on OBS instead of on short-lived processes.
 ```bash
 stream-mode on [--force] [--net]   # pause what the service list marks; save exactly what it stopped
 stream-mode off                    # resume exactly the saved list; safe to run twice
-stream-mode status [--net]         # mode, paused list, crew place, network, unlisted services
+stream-mode status [--net]         # mode, paused list, frozen watchers, crew place, network, unlisted services
 stream-mode reading [--minutes N]  # busy cores, P/E split, process starts a second, top processes
 ```
 
@@ -101,6 +101,12 @@ stream-mode reading [--minutes N]  # busy cores, P/E split, process starts a sec
   rows in that window: then the busy cores and the P-core/E-core split both come
   from the history. Each run appends one
   JSON line, with the mode, to `~/.local/state/obs-stream-mode/readings.jsonl`.
+- The freeze holds only the processes `on` found. A watcher's owner can start a
+  new one while streaming (an agent session re-arms its watcher when a turn ends),
+  so while mode is ON `status` lists each frozen process as stopped, gone or
+  `RUNNING`, names every live process a `freeze` pattern matches that is not
+  frozen, and prints a `WARNING` when any of them run. Running `on` again
+  freezes them; `off` continues them with the rest.
 - A `freeze` pattern is matched against full command lines, so keep it out of the
   command line you run `stream-mode on` from (a scripted `bash -c` or `eval`
   that spells the pattern out would be frozen too); typed at a terminal it is safe.
@@ -110,8 +116,8 @@ stream-mode reading [--minutes N]  # busy cores, P/E split, process starts a sec
 - The real service list is private and lives only on the MacBook at
   `~/.config/obs-stream-mode/services.tsv` (label, group, action). Copy
   `scripts/stream-mode.services.example.tsv` to start one.
-- `scripts/test-stream-mode` runs `on`/`off`/`reading` against a stand-in
-  `launchctl`.
+- `scripts/test-stream-mode` runs `on`/`off`/`status`/`reading` against a
+  stand-in `launchctl` and real processes.
 
 ### `obs-audio-check` — Bring Back Browser Audio Before Going Live
 

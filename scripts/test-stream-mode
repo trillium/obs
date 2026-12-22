@@ -2,15 +2,21 @@
 # Behavior test for stream-mode against a stand-in launchctl and real processes.
 # Checks: refuse while crew work runs or when run from inside the crew place;
 # stop only what is loaded; save exactly that before stopping; restore exactly
-# that, also after an interrupted or repeated run; the upload test flag; the
-# reading window.
+# that, also after an interrupted or repeated run; status naming frozen
+# watchers that exited or run again and new unfrozen ones; the upload test
+# flag; the reading window.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 T="$(mktemp -d)"
 cleanup() {
+  local p kids
+  # Stop each loop before reading its children: a running loop whose sleep is
+  # killed starts the next one, which would outlive the test.
   for p in $(cat "$T"/pids 2>/dev/null); do
-    pkill -CONT -P "$p" 2>/dev/null; kill -CONT "$p" 2>/dev/null
-    pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null
+    kill -STOP "$p" 2>/dev/null
+    kids=$(pgrep -P "$p")
+    kill -KILL "$p" 2>/dev/null
+    kill -CONT $kids 2>/dev/null; kill $kids 2>/dev/null
   done
   rm -rf "$T"
 }
@@ -91,6 +97,23 @@ check "on left kept and unlisted services" 'loaded test.enc && loaded test.unlis
 check "on skipped the already stopped one" 'grep -q "skip test.stopped" "$T/on.out"'
 check "saved list is exactly what it stopped" '[[ "$(grep -v "^#" $PAUSED | grep -v ^proc | cut -f1,2 | sort | tr "\t\n" ": ")" == "crew:test.crew crew:test.crew2 svc:test.db svc:test.poller " ]]'
 check "watcher frozen" '[[ "$(wstate)" == T* ]]'
+
+# The freeze holds only the processes `on` found. A watcher's owner can start a
+# new one mid-stream, so status has to name it, along with frozen processes
+# that exited or were continued.
+"$SM" status >"$T/st1.out" 2>&1
+check "status lists the frozen watcher as stopped and nothing unfrozen" 'grep -q "^  stopped pid $W: test-watch-loop" "$T/st1.out" && grep -A1 "^not frozen" "$T/st1.out" | grep -q "^  none$" && ! grep -q WARNING "$T/st1.out"'
+C=$(pgrep -P "$W")
+bash -c 'exec -a test-watch-loop bash -c "while :; do sleep 7303; done"' & N=$!
+echo "$N" >> "$T/pids"
+kill -9 "$C"; kill -CONT "$W"; sleep 1
+"$SM" status >"$T/st2.out" 2>&1
+check "status names a new watcher that is not frozen" 'grep -A2 "^not frozen" "$T/st2.out" | grep -q "^  pid $N: test-watch-loop"'
+check "status shows the exited child as gone and the continued watcher as running" 'grep -q "^  gone    pid $C: sleep 7301" "$T/st2.out" && grep -q "^  RUNNING pid $W: test-watch-loop" "$T/st2.out"'
+check "status counts each running watcher once in its warning" 'grep -q "^WARNING: 2 watcher process(es)" "$T/st2.out" && ! grep -A2 "^not frozen" "$T/st2.out" | grep -q "pid $W:"'
+"$SM" on >/dev/null 2>&1
+"$SM" status >"$T/st3.out" 2>&1
+check "on again freezes both, as the warning says" '[[ "$(ps -o state= -p "$N" | tr -d " ")" == T* && "$(wstate)" == T* ]] && ! grep -q WARNING "$T/st3.out" && grep -q "^  stopped pid $N:" "$T/st3.out"'
 PATH="$T/bin:$PATH" "$SM" status --net > "$T/status.out" 2>&1
 check "status says ON, flags unlisted, hides kept" 'grep -q "mode: ON" "$T/status.out" && grep -q "test.unlisted" "$T/status.out" && ! grep -q "test.enc" "$T/status.out"'
 check "status --net reports the upload figure" 'grep -q "upload 50.0 Mbps" "$T/status.out"'
@@ -98,6 +121,7 @@ check "status --net reports the upload figure" 'grep -q "upload 50.0 Mbps" "$T/s
 "$SM" off >/dev/null 2>&1; rc=$?
 check "off restores exactly the stopped set" '[[ $rc -eq 0 ]] && [[ "$(snapshot)" == "$BEFORE" ]] && ! loaded test.stopped'
 check "watcher continued and state cleared" '[[ "$(wstate)" != T* ]] && [[ ! -f $PAUSED ]]'
+check "off continues the watcher the second on froze" '[[ "$(ps -o state= -p "$N" | tr -d " ")" != T* ]]'
 "$SM" off 2>&1 | grep -q "already off"; check "off twice is safe" '[[ ${PIPESTATUS[1]} -eq 0 ]]'
 
 # reading: forward window; rows in system-monitor's real format, E-cores first
