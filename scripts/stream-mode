@@ -4,7 +4,8 @@
 # Usage:
 #   stream-mode on [--force] [--net]   pause what the service list marks, save it
 #   stream-mode off                    resume exactly what `on` saved
-#   stream-mode status [--net]         mode, paused list, crew place, network
+#   stream-mode status [--net]         mode, paused list, frozen watchers, crew
+#                                      place, network
 #   stream-mode reading [--minutes N]  CPU/process-start reading, logged as JSON
 #
 # The real service list is private and lives only on the machine that runs this:
@@ -319,6 +320,92 @@ off() {
 
 # ---------- status ------------------------------------------------------------
 
+# frozen_state PID LSTART: stopped, running or gone, for a process `on` froze.
+# A live pid with another start time is a new process that reused the number.
+frozen_state() {
+  local now state
+  now=$(ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//' || true)
+  if [[ -z "$now" || "$now" != "$2" ]]; then
+    echo gone
+    return
+  fi
+  state=$(ps -o state= -p "$1" 2>/dev/null | tr -d ' ' || true)
+  case "$state" in
+    T*) echo stopped ;;
+    "" | Z*) echo gone ;;
+    *) echo running ;;
+  esac
+}
+
+# The shell that runs `status` may spell a freeze pattern out in its own
+# command line (a scripted `bash -c` over SSH); it is not a watcher.
+self_and_ancestors() {
+  local p=$$
+  while [[ -n "$p" && "$p" -gt 1 ]]; do
+    echo "$p"
+    p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ' || true)
+  done
+}
+
+# While ON: each process `on` froze, and each live process a freeze row matches
+# that is not frozen. An agent session whose turn ends mid-stream starts a new
+# watcher chain this way; running `on` again freezes it.
+watcher_report() {
+  local kind pid lstart cmd key seen=" " running=" " lines="" flagged=0
+  local n_stopped=0 n_gone=0 n_running=0
+  while IFS=$'\t' read -r kind pid lstart cmd; do
+    [[ "$kind" == proc ]] || continue
+    # A second `on` records a pid it froze again; report it once.
+    key="$pid/${lstart// /_}"
+    [[ "$seen" == *" $key "* ]] && continue
+    seen="$seen$key "
+    case "$(frozen_state "$pid" "$lstart")" in
+      stopped)
+        lines="$lines  stopped pid $pid: $cmd"$'\n'
+        n_stopped=$((n_stopped + 1)) ;;
+      gone)
+        lines="$lines  gone    pid $pid: $cmd (exited)"$'\n'
+        n_gone=$((n_gone + 1)) ;;
+      running)
+        lines="$lines  RUNNING pid $pid: $cmd (continued since on)"$'\n'
+        n_running=$((n_running + 1))
+        running="$running$pid " ;;
+    esac
+  done < <(grep '^proc' "$PAUSED" || true)
+  if [[ "$seen" != " " ]]; then
+    echo "frozen processes: $n_stopped stopped, $n_gone gone, $n_running running"
+    printf '%s' "$lines"
+  fi
+  flagged=$n_running
+
+  local rows
+  rows=$(rows_for freeze)
+  [[ -n "$rows" ]] || { warn_watchers "$flagged"; return 0; }
+  local exclude listed=" " found="" label p state
+  exclude=" $(self_and_ancestors | tr '\n' ' ') "
+  while IFS=$'\t' read -r label _; do
+    [[ -n "$label" ]] || continue
+    for p in $(pgrep -f "$label" 2>/dev/null || true); do
+      [[ "$exclude" == *" $p "* || "$listed" == *" $p "* || "$running" == *" $p "* ]] && continue
+      state=$(ps -o state= -p "$p" 2>/dev/null | tr -d ' ' || true)
+      [[ -n "$state" && "$state" != T* && "$state" != Z* ]] || continue
+      cmd=$(ps -o command= -p "$p" 2>/dev/null | cut -c1-60 || true)
+      [[ -n "$cmd" ]] || continue
+      listed="$listed$p "
+      found="$found  pid $p: $cmd"$'\n'
+      flagged=$((flagged + 1))
+    done
+  done <<<"$rows"
+  echo "not frozen, matching a freeze row:"
+  if [[ -n "$found" ]]; then printf '%s' "$found"; else echo "  none"; fi
+  warn_watchers "$flagged"
+}
+
+warn_watchers() {
+  [[ "$1" -gt 0 ]] || return 0
+  echo "WARNING: $1 watcher process(es) are running while streaming; freeze them with: stream-mode on"
+}
+
 status() {
   local with_net=0 arg
   for arg in "$@"; do
@@ -330,7 +417,8 @@ status() {
   if [[ -f "$PAUSED" ]]; then
     echo "mode: ON"
     echo "paused:"
-    grep -v '^#' "$PAUSED" | awk -F'\t' '{ if ($1=="proc") print "  proc " $2 " " $4; else print "  " $1 " " $2 }' || true
+    grep -v '^#' "$PAUSED" | awk -F'\t' '$1 != "proc" { print "  " $1 " " $2 }' || true
+    watcher_report
   else
     echo "mode: OFF"
   fi

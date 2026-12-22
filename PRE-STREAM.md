@@ -5,7 +5,7 @@ Run through before every stream.
 ## Machine load
 
 - [ ] `stream-mode on` — pause background services (add `--net` for an upload test); fix any network warning first, ideally plug in Ethernet
-- [ ] `stream-mode status` — confirm mode ON and the crew place stopped
+- [ ] `stream-mode status` — confirm mode ON, the crew place stopped and no watcher `WARNING` (if there is one, run `stream-mode on` again)
 
 ## Notifications
 
