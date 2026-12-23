@@ -116,6 +116,8 @@ stream-mode reading [--minutes N]  # busy cores, P/E split, process starts a sec
 - The real service list is private and lives only on the MacBook at
   `~/.config/obs-stream-mode/services.tsv` (label, group, action). Copy
   `scripts/stream-mode.services.example.tsv` to start one.
+- Installed to `~/bin/stream-mode` via symlink to `~/code/obs/scripts/stream-mode`,
+  so it runs the version that checkout has; pull there after a merge.
 - `scripts/test-stream-mode` runs `on`/`off`/`status`/`reading` against a
   stand-in `launchctl` and real processes.
 
