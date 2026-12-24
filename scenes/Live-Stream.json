@@ -682,7 +682,7 @@
             "settings": {
                 "width": 750,
                 "height": 315,
-                "url": "http://mini1.hippo-tilapia.ts.net:8765/obs?layout=side-bar&metrics=split,stroke_rate,distance,time"
+                "url": "http://studio.hippo-tilapia.ts.net:8765/obs?layout=side-bar&metrics=split,stroke_rate,distance,time"
             },
             "mixers": 255,
             "sync": 0,
