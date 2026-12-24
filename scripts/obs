@@ -1,0 +1,344 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["websockets>=13"]
+# ///
+"""obs — small CLI over obs-websocket v5. Read-only unless you ask for a change.
+
+Why this exists
+---------------
+The tricks below were each learned the hard way against OBS 32.2.1 / macOS 26.
+They are encoded here so nobody has to rediscover them:
+
+1. A freshly created `window_capture` binds the right window and still renders
+   NOTHING (source 0x0, `GetSourceScreenshot` -> 702 "Failed to render
+   screenshot"). Re-sending `SetInputSettings {"window": <id>}` makes it render.
+   `capture` does this automatically. If a capture goes black later, that is the
+   first thing to retry -- do not assume the window id is wrong.
+
+2. `boundsType: OBS_BOUNDS_SCALE_INNER` is accepted and stored, but this OBS
+   ignores it: the item keeps rendering at native size. `capture` therefore sets
+   an explicit `scaleX`/`scaleY` computed from the real source size.
+
+3. Window ids are volatile. Relaunching the source app changes the id and the
+   capture goes black. Re-run `obs windows` to find the new one.
+
+4. AUDIO: do not blindly add an app-scoped `sck_audio_capture`. An
+   `sck_audio_capture` with EMPTY settings already captures all system audio,
+   so a second app-scoped capture puts the same signal on the mixer twice and
+   you get echo / comb filtering. Run `obs audio` and look before adding.
+   A window/app capture's audio normally needs NO new source at all.
+
+The websocket password is read from OBS's own config and never printed.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+import pathlib
+import re
+import sys
+
+import websockets
+
+CONFIG = (pathlib.Path.home() / "Library/Application Support/obs-studio"
+          / "plugin_config/obs-websocket/config.json")
+
+
+def creds() -> tuple[str, int]:
+    cfg = json.loads(CONFIG.read_text())
+    return cfg.get("server_password", "") or "", int(cfg.get("server_port", 4455))
+
+
+def b64sha(s: str) -> str:
+    return base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()
+
+
+class Obs:
+    def __init__(self, ws):
+        self.ws = ws
+        self.seq = 0
+
+    @classmethod
+    async def connect(cls) -> "Obs":
+        pw, port = creds()
+        ws = await websockets.connect(f"ws://127.0.0.1:{port}", max_size=None)
+        ob = cls(ws)
+        hello = json.loads(await ws.recv())
+        ident = {"rpcVersion": 1}
+        auth = hello["d"].get("authentication")
+        if auth:
+            ident["authentication"] = b64sha(b64sha(pw + auth["salt"]) + auth["challenge"])
+        await ws.send(json.dumps({"op": 1, "d": ident}))
+        while json.loads(await ws.recv())["op"] != 2:
+            pass
+        return ob
+
+    async def call(self, rtype: str, data: dict | None = None):
+        self.seq += 1
+        rid = f"o{self.seq}"
+        await self.ws.send(json.dumps({"op": 6, "d": {
+            "requestType": rtype, "requestId": rid, "requestData": data or {}}}))
+        while True:
+            m = json.loads(await self.ws.recv())
+            if m["op"] == 7 and m["d"].get("requestId") == rid:
+                st = m["d"]["requestStatus"]
+                if not st.get("result"):
+                    raise RuntimeError(f"{rtype}: [{st.get('code')}] {st.get('comment')}")
+                return m["d"].get("responseData") or {}
+
+
+async def scene_ctx(ob: Obs) -> tuple[str, float, float]:
+    cur = await ob.call("GetCurrentProgramScene")
+    vid = await ob.call("GetVideoSettings")
+    return (cur["currentProgramSceneName"],
+            float(vid["baseWidth"]), float(vid["baseHeight"]))
+
+
+async def probe_property(ob: Obs, kind: str, prop: str):
+    """Read a list-property (windows/devices/apps) using a throwaway scene."""
+    tmp_scene, tmp_input = "__obs_cli_probe", "__obs_cli_probe_src"
+    await ob.call("CreateScene", {"sceneName": tmp_scene})
+    try:
+        await ob.call("CreateInput", {"sceneName": tmp_scene, "inputName": tmp_input,
+                                      "inputKind": kind, "inputSettings": {},
+                                      "sceneItemEnabled": False})
+        data = await ob.call("GetInputPropertiesListPropertyItems",
+                             {"inputName": tmp_input, "propertyName": prop})
+        return data.get("propertyItems", [])
+    finally:
+        try:
+            await ob.call("RemoveInput", {"inputName": tmp_input})
+        finally:
+            await ob.call("RemoveScene", {"sceneName": tmp_scene})
+
+
+# ---------------------------------------------------------------- commands
+
+async def cmd_status(ob: Obs):
+    stream = await ob.call("GetStreamStatus")
+    rec = await ob.call("GetRecordStatus")
+    scene, w, h = await scene_ctx(ob)
+    vid = await ob.call("GetVideoSettings")
+    print(f"live:      stream={'YES' if stream['outputActive'] else 'no'}"
+          f"  record={'YES' if rec['outputActive'] else 'no'}")
+    if not stream["outputActive"] and not rec["outputActive"]:
+        print("           (not on air -- config changes are safe right now)")
+    print(f"scene:     {scene}")
+    print(f"canvas:    {w:.0f}x{h:.0f} @ {vid['fpsNumerator']}/{vid['fpsDenominator']} fps")
+
+
+async def cmd_scenes(ob: Obs):
+    scene, _, _ = await scene_ctx(ob)
+    data = await ob.call("GetSceneList")
+    for s in data["scenes"]:
+        print(f"  {'*' if s['sceneName'] == scene else ' '} {s['sceneName']}")
+
+
+async def cmd_inputs(ob: Obs, filt: str = ""):
+    data = await ob.call("GetInputList")
+    for i in data["inputs"]:
+        if not filt or re.search(filt, i["inputName"], re.I):
+            print(f"  {i['inputKind']:<26} {i['inputName']}")
+
+
+async def cmd_audio(ob: Obs):
+    """Show audio routing, and warn about the double-capture trap."""
+    scene, _, _ = await scene_ctx(ob)
+    items = (await ob.call("GetSceneItemList", {"sceneName": scene}))["sceneItems"]
+    kinds = {i["inputName"]: i["inputKind"]
+             for i in (await ob.call("GetInputList"))["inputs"]}
+    print(f"Audio in current scene '{scene}':")
+    system_wide = []
+    for it in items:
+        name = it["sourceName"]
+        if kinds.get(name) not in ("sck_audio_capture", "coreaudio_output_capture",
+                                   "coreaudio_input_capture"):
+            continue
+        s = await ob.call("GetInputSettings", {"inputName": name})
+        vol = await ob.call("GetInputVolume", {"inputName": name})
+        st = s.get("inputSettings", {})
+        if kinds[name] == "sck_audio_capture":
+            scope = st.get("application") or "ALL SYSTEM AUDIO"
+            if not st.get("application"):
+                system_wide.append(name)
+        else:
+            scope = "(device)"
+        print(f"  {'on ' if it['sceneItemEnabled'] else 'off'} {name:<34} "
+              f"{scope:<28} {vol['inputVolumeDb']:+.1f} dB")
+    if system_wide:
+        print(f"\n  -> {', '.join(system_wide)} already captures ALL system audio.")
+        print("     Adding an app-scoped sck_audio_capture for e.g. QuickTime would")
+        print("     double that signal and cause echo/comb filtering. Don't.")
+    else:
+        print("\n  -> No system-wide capture in this scene; an app-scoped capture is safe.")
+
+
+async def cmd_windows(ob: Obs, pattern: str = "."):
+    items = await probe_property(ob, "window_capture", "window")
+    rx = re.compile(pattern, re.I)
+    hits = [i for i in items if rx.search(str(i.get("itemName", "")))]
+    print(f"{len(items)} windows visible to OBS; {len(hits)} match /{pattern}/i")
+    for i in hits:
+        print(f"  id={i['itemValue']:<8} {i['itemName']}")
+
+
+async def cmd_devices(ob: Obs):
+    for i in await probe_property(ob, "macos-avcapture", "device"):
+        if i.get("itemValue"):
+            print(f"  {i['itemValue']}  {i.get('itemName','')}")
+
+
+async def cmd_capture(ob: Obs, pattern: str, scene: str | None = None,
+                      name: str | None = None):
+    scene = scene or (await ob.call("GetCurrentProgramScene"))["currentProgramSceneName"]
+    items = await probe_property(ob, "window_capture", "window")
+    rx = re.compile(pattern, re.I)
+    hits = [i for i in items if rx.search(str(i.get("itemName", "")))]
+    if not hits:
+        raise SystemExit(f"no window matches /{pattern}/i -- run `obs windows`")
+    if len(hits) > 1:
+        for i in hits:
+            print(f"  candidate id={i['itemValue']} {i['itemName']}")
+        raise SystemExit("ambiguous; narrow the pattern")
+    win = hits[0]
+    src = name or re.sub(r"[\[\]:]", "", str(win["itemName"])).strip()
+
+    created = await ob.call("CreateInput", {
+        "sceneName": scene, "inputName": src, "inputKind": "window_capture",
+        "inputSettings": {"window": win["itemValue"]}, "sceneItemEnabled": True})
+    item_id = created["sceneItemId"]
+    print(f"created '{src}' (id={win['itemValue']}) in '{scene}' as item {item_id}")
+
+    # Fix 1: force the capture to actually start rendering.
+    await asyncio.sleep(1.5)
+    await ob.call("SetInputSettings", {"inputName": src,
+                                       "inputSettings": {"window": win["itemValue"]},
+                                       "overlay": True})
+    await asyncio.sleep(1.5)
+
+    # Fix 2: size explicitly; bounds types are ignored by this OBS.
+    tr = (await ob.call("GetSceneItemTransform",
+                        {"sceneName": scene, "sceneItemId": item_id}))["sceneItemTransform"]
+    sw, sh = tr["sourceWidth"], tr["sourceHeight"]
+    if not sw or not sh:
+        raise SystemExit(f"'{src}' still rendering 0x0 -- re-run `obs windows` "
+                         "and check the id, then try again")
+    _, cw, ch = await scene_ctx(ob)
+    scale = min(cw / sw, ch / sh)
+    await ob.call("SetSceneItemTransform", {
+        "sceneName": scene, "sceneItemId": item_id, "sceneItemTransform": {
+            "boundsType": "OBS_BOUNDS_NONE", "alignment": 0,
+            "scaleX": scale, "scaleY": scale,
+            "positionX": cw / 2, "positionY": ch / 2}})
+    print(f"rendering {sw * scale:.0f}x{sh * scale:.0f} centered (source {sw:.0f}x{sh:.0f})")
+
+    if await probe_property(ob, "sck_audio_capture", "application"):
+        pass  # property exists; the point is the warning below
+    print("\nAudio: this added a VIDEO source only. A window capture's audio is")
+    print("already picked up if a system-wide sck_audio_capture is in the scene")
+    print("(`obs audio` shows it). Do not add a second, app-scoped capture.")
+
+
+async def cmd_shot(ob: Obs, source: str, out: str, width: int | None = None):
+    req = {"sourceName": source, "imageFormat": "png"}
+    if width:
+        req["imageWidth"] = width
+    data = await ob.call("GetSourceScreenshot", req)
+    raw = base64.b64decode(data["imageData"].split(",", 1)[1])
+    pathlib.Path(out).write_bytes(raw)
+    print(f"saved {out} ({len(raw)} bytes)")
+
+
+async def cmd_rm(ob: Obs, name: str):
+    # obs-websocket answers ok:true to RemoveInput even while the source still has
+    # scene items -- it only really disappears once the last one is gone. So clear
+    # the scene items first, and verify afterwards instead of trusting the reply.
+    removed = 0
+    scenes = (await ob.call("GetSceneList")).get("scenes", [])
+    for scene in [s["sceneName"] for s in scenes]:
+        items = (await ob.call("GetSceneItemList", {"sceneName": scene})).get("sceneItems", [])
+        for it in items:
+            if it.get("sourceName") == name:
+                await ob.call("RemoveSceneItem", {"sceneName": scene,
+                                                "sceneItemId": it["sceneItemId"]})
+                removed += 1
+                print(f"  removed scene item {it['sceneItemId']} from '{scene}'")
+
+    for attempt in range(3):
+        try:
+            await ob.call("RemoveInput", {"inputName": name})
+        except RuntimeError as e:
+            if "was found" not in str(e):
+                raise
+        # OBS deletes the source asynchronously and can still list it briefly, so
+        # confirm rather than trust the reply -- it usually clears on the next pass.
+        left = (await ob.call("GetInputList")).get("inputs", [])
+        if not any(i["inputName"] == name for i in left):
+            break
+        await asyncio.sleep(0.4)
+    else:
+        raise SystemExit(f"error: '{name}' still exists after removal")
+    print(f"removed input '{name}'" + (f" ({removed} scene item(s))" if removed else ""))
+
+
+USAGE = """usage: obs <command>
+
+  status                     live/record state, current scene, canvas
+  scenes                     scene list (* = current)
+  inputs [regex]             sources in the collection
+  audio                      audio routing in current scene + double-capture warning
+  windows [regex]            windows OBS can capture, with ids
+  devices                    camera/audio devices OBS can capture
+  capture <regex> [scene]    add a window_capture (rebind + scaling fixes applied)
+  shot <source> <out.png>    screenshot a source or scene
+  rm <input>                 delete a source
+"""
+
+
+async def main(argv: list[str]):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(USAGE)
+        return
+    ob = await Obs.connect()
+    try:
+        cmd, rest = argv[0], argv[1:]
+        match cmd:
+            case "status":
+                await cmd_status(ob)
+            case "scenes":
+                await cmd_scenes(ob)
+            case "inputs":
+                await cmd_inputs(ob, rest[0] if rest else "")
+            case "audio":
+                await cmd_audio(ob)
+            case "windows":
+                await cmd_windows(ob, rest[0] if rest else ".")
+            case "devices":
+                await cmd_devices(ob)
+            case "capture":
+                if not rest:
+                    raise SystemExit(USAGE)
+                await cmd_capture(ob, rest[0], rest[1] if len(rest) > 1 else None)
+            case "shot":
+                if len(rest) < 2:
+                    raise SystemExit(USAGE)
+                await cmd_shot(ob, rest[0], rest[1],
+                               int(rest[2]) if len(rest) > 2 else None)
+            case "rm":
+                await cmd_rm(ob, rest[0])
+            case _:
+                raise SystemExit(f"unknown command '{cmd}'\n\n{USAGE}")
+    finally:
+        await ob.ws.close()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main(sys.argv[1:]))
+    except (ConnectionRefusedError, OSError) as e:
+        raise SystemExit(f"cannot reach OBS websocket: {e}")
+    except RuntimeError as e:
+        raise SystemExit(str(e))

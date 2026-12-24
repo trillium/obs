@@ -1,0 +1,217 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["pyobjc-framework-Quartz>=10", "pyobjc-framework-Cocoa>=10"]
+# ///
+"""keystroke-log — log what you type into a JSONL event log (macOS).
+
+Companion to the Talon voice-command log that feeds the command-history panel.
+Writes ONE JSON object per line, so a panel can tail/SSE it the same way
+obs-control-center/app/api/commands/route.ts already does for Talon.
+
+SAFETY
+  * The log lives OUTSIDE this repo (~/.keylog/) on purpose -- this repo is
+    public and has already failed a secret scanner. Never point --log at it.
+  * While macOS reports SECURE INPUT active (i.e. a password field has focus),
+    nothing is recorded. Records are dropped, not redacted.
+  * Listen-only event tap: it observes input and never blocks or alters it.
+
+Requires Accessibility permission for the terminal running it:
+  System Settings > Privacy & Security > Accessibility
+
+Usage:
+  ./scripts/keystroke-log                 # append to ~/.keylog/keystrokes.jsonl
+  ./scripts/keystroke-log --stdout        # print records instead (test mode)
+  ./scripts/keystroke-log --log /tmp/x.jsonl --idle 0.5
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pathlib
+import sys
+import time
+
+import Quartz
+from AppKit import NSWorkspace
+
+DEFAULT_LOG = pathlib.Path.home() / ".keylog" / "keystrokes.jsonl"
+
+# keycodes that end a text run rather than contributing a character
+SPECIAL = {
+    36: "return", 48: "tab", 51: "delete", 53: "escape",
+    123: "left", 124: "right", 125: "down", 126: "up",
+    115: "home", 119: "end", 116: "page_up", 121: "page_down",
+}
+
+MODIFIERS = {54: "right_cmd", 55: "left_cmd", 56: "left_shift", 57: "right_shift",
+             58: "left_option", 59: "right_option", 60: "right_control",
+             61: "left_control", 62: "right_control", 63: "fn"}
+
+# flag masks for readable modifier names on each event
+FLAGS = [
+    (Quartz.kCGEventFlagMaskCommand, "cmd"),
+    (Quartz.kCGEventFlagMaskControl, "ctrl"),
+    (Quartz.kCGEventFlagMaskAlternate, "opt"),
+    (Quartz.kCGEventFlagMaskShift, "shift"),
+    (Quartz.kCGEventFlagMaskSecondaryFn, "fn"),
+]
+
+
+def frontmost() -> dict:
+    app = NSWorkspace.sharedWorkspace().frontmostApplication()
+    if app is None:
+        return {"name": "", "bundle": ""}
+    return {"name": app.localizedName() or "",
+            "bundle": app.bundleIdentifier() or ""}
+
+
+def secure_input_active() -> bool:
+    """True when a password-style secure field has focus."""
+    try:
+        d = Quartz.CGSessionCopyCurrentDictionary()
+        if not d:
+            return False
+        return d.get("kCGSSessionSecureInputPID") is not None
+    except Exception:
+        return False
+
+
+class Logger:
+    def __init__(self, out, idle: float):
+        self.out = out
+        self.idle = idle
+        self.buf: list[str] = []
+        self.buf_flags: set[str] = set()
+        self.buf_app: dict = {"name": "", "bundle": ""}
+        self.buf_start = 0.0
+        self.last_event = 0.0
+        self.dropped = 0
+
+    def emit(self, text: str, *, keys=None, modifiers=None, app=None, kind="text"):
+        if not text and not keys:
+            return
+        rec = {
+            "version": "1.0",
+            "action_type": "keystroke",
+            "kind": kind,
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime())
+                         + f".{int(time.time() % 1 * 1000):03d}",
+            "text": text,
+            "keys": keys or [],
+            "modifiers": sorted(modifiers or []),
+            "context": {"app": app or frontmost()},
+        }
+        self.out.write(json.dumps(rec) + "\n")
+        self.out.flush()
+
+    def flush(self, *, reason="idle"):
+        if not self.buf:
+            return
+        text = "".join(self.buf)
+        if secure_input_active():
+            self.dropped += 1
+        else:
+            self.emit(text, modifiers=self.buf_flags, app=self.buf_app)
+        self.buf, self.buf_flags = [], set()
+
+    def on_key(self, proxy, etype, event, refcon):
+        if etype != Quartz.kCGEventKeyDown:
+            return event
+        now = time.time()
+        # gap => previous run ended
+        if self.buf and now - self.last_event > self.idle:
+            self.flush(reason="gap")
+        self.last_event = now
+
+        if secure_input_active():
+            self.dropped += 1
+            self.buf, self.buf_flags = [], set()
+            return event
+
+        keycode = Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventKeycode)
+        flags = Quartz.CGEventGetFlags(event)
+        mods = {name for mask, name in FLAGS if flags & mask}
+
+        if keycode in SPECIAL:
+            self.flush(reason="special")
+            self.emit("", keys=[SPECIAL[keycode]], modifiers=mods, kind="key")
+            return event
+
+        # pyobjc returns (actualLength, str) when no buffer is supplied
+        try:
+            res = Quartz.CGEventKeyboardGetUnicodeString(event, 8, None, None)
+            chars = res[1] if isinstance(res, tuple) else (res or "")
+        except Exception:
+            chars = ""
+        if not chars or chars in ("\x00", "\x10"):
+            return event
+
+        if not self.buf:
+            self.buf_start = now
+            self.buf_app = frontmost()
+        self.buf.append(chars)
+        self.buf_flags |= mods
+        return event
+
+    def on_tick(self, *a):
+        if self.buf and time.time() - self.last_event > self.idle:
+            self.flush(reason="idle")
+
+
+def main(argv):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--log", default=str(DEFAULT_LOG))
+    ap.add_argument("--stdout", action="store_true",
+                    help="print records to stdout instead of a file (test mode)")
+    ap.add_argument("--idle", type=float, default=1.0,
+                    help="seconds of no typing before a run is flushed")
+    args = ap.parse_args(argv)
+
+    if args.stdout:
+        fh = sys.stdout
+    else:
+        p = pathlib.Path(args.log).expanduser()
+        if p.is_relative_to(pathlib.Path.home() / "code" / "obs"):
+            raise SystemExit("refusing to log inside the public obs repo; "
+                             "pick a path outside it")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            p.parent.chmod(0o700)  # keep the log readable only by you
+        except PermissionError:
+            pass  # e.g. --log /tmp/... ; not ours to chmod
+        fh = p.open("a", buffering=1)
+
+    logs = Logger(fh, args.idle)
+
+    mask = (1 << Quartz.kCGEventKeyDown)
+    tap = Quartz.CGEventTapCreate(Quartz.kCGSessionEventTap,
+                                  Quartz.kCGHeadInsertEventTap,
+                                  Quartz.kCGEventTapOptionListenOnly,
+                                  mask, logs.on_key, None)
+    if tap is None:
+        raise SystemExit(
+            "could not create event tap -- grant Accessibility permission to the\n"
+            "app running this (System Settings > Privacy & Security > Accessibility)")
+
+    src = Quartz.CFMachPortCreateRunLoopSource(None, tap, 0)
+    Quartz.CFRunLoopAddSource(Quartz.CFRunLoopGetCurrent(), src,
+                              Quartz.kCFRunLoopDefaultMode)
+    Quartz.CGEventTapEnable(tap, True)
+    Quartz.CFRunLoopAddTimer(
+        Quartz.CFRunLoopGetCurrent(),
+        Quartz.CFRunLoopTimerCreate(None, 0, 0.25, 0, 0, logs.on_tick, None),
+        Quartz.kCFRunLoopDefaultMode)
+
+    if not args.stdout:
+        print(f"logging to {args.log}  (ctrl-c to stop)", file=sys.stderr)
+    Quartz.CFRunLoopRun()
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        pass

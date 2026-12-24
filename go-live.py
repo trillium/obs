@@ -18,12 +18,31 @@ def load_config():
     load_dotenv(env_path)
 
 
-def build_message(custom_message=None):
-    stream_url = os.environ.get("STREAM_URL", "")
+def build_stream_url(title=None, topic=None):
+    """Return the stream URL, using trilliumsmith.com/live if title/topic provided."""
+    base = os.environ.get("STREAM_URL", "https://twitch.tv/trilliumsmith")
+    if title or topic:
+        from urllib.parse import urlencode, quote_plus
+
+        params = {}
+        if title:
+            params["title"] = title
+        if topic:
+            params["topic"] = topic
+        return "https://trilliumsmith.com/live?" + urlencode(
+            params, quote_via=quote_plus
+        )
+    return base
+
+
+def build_message(custom_message=None, title=None, topic=None):
+    stream_url = build_stream_url(title=title, topic=topic)
     if custom_message:
         # If the custom message contains {stream_url}, substitute it
         return custom_message.replace("{stream_url}", stream_url)
-    default = os.environ.get("DEFAULT_MESSAGE", "Going live now! Come hang out: {stream_url}")
+    default = os.environ.get(
+        "DEFAULT_MESSAGE", "Going live now! Come hang out: {stream_url}"
+    )
     return default.replace("{stream_url}", stream_url)
 
 
@@ -91,14 +110,31 @@ def copy_to_clipboard(message, dry_run=False):
 
 def main():
     parser = argparse.ArgumentParser(description="Announce going live across platforms")
-    parser.add_argument("message", nargs="?", help="Custom message (default from .go-live.env)")
-    parser.add_argument("--skip", action="append", default=[], help="Platforms to skip (bluesky, twitter, discord)")
-    parser.add_argument("--dry-run", action="store_true", help="Show what would happen without posting")
-    parser.add_argument("--open-discord", action="store_true", help="Open Discord app after copying")
+    parser.add_argument(
+        "message", nargs="?", help="Custom message (default from .go-live.env)"
+    )
+    parser.add_argument(
+        "--title", help="Stream title (builds trilliumsmith.com/live URL)"
+    )
+    parser.add_argument(
+        "--topic", help="Stream topic (builds trilliumsmith.com/live URL)"
+    )
+    parser.add_argument(
+        "--skip",
+        action="append",
+        default=[],
+        help="Platforms to skip (bluesky, twitter, discord)",
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Show what would happen without posting"
+    )
+    parser.add_argument(
+        "--open-discord", action="store_true", help="Open Discord app after copying"
+    )
     args = parser.parse_args()
 
     load_config()
-    message = build_message(args.message)
+    message = build_message(args.message, title=args.title, topic=args.topic)
     skip = [s.lower() for s in args.skip]
 
     print(f"Message: {message}")

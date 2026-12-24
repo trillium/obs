@@ -1,0 +1,258 @@
+#!/bin/bash
+# stream-title — change the Twitch stream title/category/bio.
+#
+# Usage:
+#   stream-title                     — show recent titles/categories
+#   stream-title "New title here"    — set stream title now
+#   stream-title @3                  — re-apply 3rd recent title
+#   stream-title game "Category"     — set stream category now
+#   stream-title game @2             — re-apply 2nd recent category
+#   stream-title bio                 — show current channel bio
+#   stream-title bio "New bio"       — set channel bio now (<=300 chars)
+#   stream-title bio-auth ID SECRET  — one-time OAuth for bio writes (see below)
+#   stream-title status              — check Firebot API reachability
+#
+# Title/category run through Firebot's local API (must be running).
+# Bio runs direct against Helix: Firebot's token lacks the user:edit scope,
+# so bio writes need a personal token. One-time setup:
+#   1. https://dev.twitch.tv/console -> register app, redirect URI
+#      http://localhost:8080 (OAuth client type: Confidential)
+#   2. stream-title bio-auth <client-id> <client-secret>  (opens browser once)
+# Token is stored chmod-600 under ~/.cache/obs-stream-title/ and refreshed
+# automatically. Twitch-only throughout; YouTube needs YouTube Studio.
+
+set -euo pipefail
+
+FIREBOT_URL="${FIREBOT_URL:-http://localhost:7472}"
+FIREBOT_AUTH="$HOME/Library/Application Support/Firebot/v5/profiles/Main/auth-twitch.json"
+STATE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/obs-stream-title"
+TITLES_FILE="$STATE_DIR/titles"
+GAMES_FILE="$STATE_DIR/games"
+BIO_TOKEN_FILE="$STATE_DIR/twitch_bio_token"
+HISTORY_MAX=20
+BIO_REDIRECT="http://localhost:8080"
+
+usage() {
+  sed -n '2,15p' "$0" | grep '^#' | cut -c3-
+  exit 1
+}
+
+firebot_post_effects() { # json-list
+  curl -s --max-time 10 -X POST "$FIREBOT_URL/api/v1/effects" \
+    -H 'Content-Type: application/json' \
+    -d "{\"effects\":{\"queue\":null,\"list\":[$1]}}"
+}
+
+check_up() {
+  curl -s --max-time 5 "$FIREBOT_URL/api/v1/status" >/dev/null || {
+    echo "Firebot API unreachable ($FIREBOT_URL) — is Firebot running?" >&2
+    exit 1
+  }
+}
+
+json_escape() {
+  python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))' <<<"$1"
+}
+
+urlencode() {
+  python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.stdin.read(), safe=""))' <<<"$1"
+}
+
+history_add() { # file entry — dedupe, most-recent-first, capped
+  local file="$1" entry="$2" tmp
+  [[ -n "$entry" ]] || return 0
+  mkdir -p "$STATE_DIR"
+  touch "$file"
+  tmp="$(mktemp)"
+  { printf '%s\n' "$entry"; grep -vxF -- "$entry" "$file" || true; } | head -n "$HISTORY_MAX" > "$tmp"
+  mv "$tmp" "$file"
+}
+
+history_list() { # file label
+  local file="$1" label="$2" i=0 line
+  echo "$label:"
+  if [[ ! -s "$file" ]]; then
+    echo "  (none yet)"
+    return 0
+  fi
+  while IFS= read -r line; do
+    i=$((i + 1))
+    printf '  @%d  %s\n' "$i" "$line"
+  done < "$file"
+}
+
+history_get() { # file n -> prints entry or fails
+  local entry
+  entry="$(sed -n "${2}p" "$1" 2>/dev/null)"
+  [[ -n "$entry" ]] || { echo "No entry @$2 (see: stream-title with no args)" >&2; return 1; }
+  printf '%s\n' "$entry"
+}
+
+show_history() {
+  history_list "$TITLES_FILE" "Recent titles"
+  history_list "$GAMES_FILE" "Recent categories"
+}
+
+set_title() { # title — refuses empty (never blank a live title by accident)
+  [[ -n "${1:-}" ]] || { echo "Refusing to set an empty title." >&2; exit 1; }
+  check_up
+  local out
+  out="$(firebot_post_effects "{\"type\":\"firebot:streamtitle\",\"title\":$(json_escape "$1")}")"
+  echo "$out" | grep -q '"success"' || { echo "Failed: $out" >&2; return 1; }
+  history_add "$TITLES_FILE" "$1"
+  echo "Title set: $1"
+}
+
+set_game() { # category
+  [[ -n "${1:-}" ]] || { echo "Refusing to set an empty category." >&2; exit 1; }
+  check_up
+  local out
+  out="$(firebot_post_effects "{\"type\":\"firebot:streamgame\",\"mode\":\"custom\",\"gameName\":$(json_escape "$1")}")"
+  echo "$out" | grep -q '"success"' || { echo "Failed: $out" >&2; return 1; }
+  history_add "$GAMES_FILE" "$1"
+  echo "Category set: $1"
+}
+
+resolve_ref() { # file ref (@N or literal) -> prints value or exits 1
+  local file="$1" ref="$2" n entry
+  if [[ "$ref" =~ ^@([0-9]+)$ ]]; then
+    n="${BASH_REMATCH[1]}"
+    entry="$(history_get "$file" "$n")" || exit 1
+    printf '%s\n' "$entry"
+  else
+    printf '%s\n' "$ref"
+  fi
+}
+
+# ------------------------------------------------------------- bio (Helix)
+# Token resolution: personal bio token first, else Firebot's (read-only OK,
+# writes fail closed with bio-auth instructions).
+
+bio_token_json() {
+  if [[ -f "$BIO_TOKEN_FILE" ]]; then
+    cat "$BIO_TOKEN_FILE"
+  else
+    jq -c '{access_token: .streamer.auth.access_token, refresh_token: null, client_id: null}' "$FIREBOT_AUTH"
+  fi
+}
+
+helix() { # METHOD path [data] — prints body; returns nonzero with error summary
+  local method="$1" path="$2" tok cid uid resp code
+  tok="$(bio_token_json | jq -r .access_token)"
+  if [[ -f "$BIO_TOKEN_FILE" ]]; then
+    cid="$(bio_token_json | jq -r .client_id)"
+  else
+    cid="$(curl -s --max-time 10 -H "Authorization: Bearer $tok" \
+      https://id.twitch.tv/oauth2/validate | jq -r .client_id)"
+  fi
+  resp="$(curl -s --max-time 10 -w '\n%{http_code}' -X "$method" \
+    -H "Authorization: Bearer $tok" -H "Client-Id: $cid" \
+    "https://api.twitch.tv/helix$path")"
+  code="$(printf '%s' "$resp" | tail -1)"
+  resp="$(printf '%s' "$resp" | sed '$d')"
+  if [[ "$code" == 401 && -f "$BIO_TOKEN_FILE" ]] && bio_refresh; then
+    helix "$method" "$path" # one retry with refreshed token
+    return $?
+  fi
+  printf '%s' "$resp"
+  [[ "$code" =~ ^2 ]] || return 1
+}
+
+bio_refresh() {
+  local cid secret refresh resp new
+  cid="$(bio_token_json | jq -r .client_id)"
+  secret="$(bio_token_json | jq -r .client_secret)"
+  refresh="$(bio_token_json | jq -r .refresh_token)"
+  [[ "$refresh" != "null" ]] || return 1
+  resp="$(curl -s --max-time 10 -X POST https://id.twitch.tv/oauth2/token \
+    -d "grant_type=refresh_token&refresh_token=$refresh&client_id=$cid&client_secret=$secret")"
+  new="$(printf '%s' "$resp" | jq -r .access_token)"
+  [[ "$new" != "null" && -n "$new" ]] || return 1
+  printf '%s' "$resp" | jq --arg cid "$cid" --arg sec "$secret" \
+    '{access_token: .access_token, refresh_token: .refresh_token, client_id: $cid, client_secret: $sec}' > "$BIO_TOKEN_FILE"
+  chmod 600 "$BIO_TOKEN_FILE"
+}
+
+bio_show() {
+  local me
+  me="$(helix GET "/users")" || { echo "Failed to read bio." >&2; return 1; }
+  printf '%s' "$me" | jq -r '.data[0].description'
+}
+
+bio_set() { # text (<=300 chars)
+  [[ -n "${1:-}" ]] || { echo "Refusing to set an empty bio." >&2; exit 1; }
+  ((${#1} <= 300)) || { echo "Bio is ${#1} chars; Twitch allows 300." >&2; exit 1; }
+  local out desc
+  if out="$(helix PUT "/users?description=$(urlencode "$1")")"; then
+    desc="$(printf '%s' "$out" | jq -r '.data[0].description // empty')"
+    echo "Bio set (${#1} chars)."
+    [[ -n "$desc" ]] && printf '%s\n' "$desc"
+  else
+    echo "Bio write failed (likely missing user:edit scope)." >&2
+    echo "Run: stream-title bio-auth <client-id> <client-secret>" >&2
+    return 1
+  fi
+}
+
+bio_auth() { # client-id client-secret — localhost OAuth, opens browser once
+  local cid="$1" sec="$2" code server_py
+  mkdir -p "$STATE_DIR"
+  server_py="$STATE_DIR/_oauth_cb.py"
+  cat > "$server_py" <<'EOF'
+import http.server, urllib.parse
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        print("CODE:" + q.get("code", [""])[0], flush=True)
+        self.send_response(200); self.end_headers()
+        self.wfile.write(b"Authorized — return to terminal.")
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", 8080), H).handle_request()
+EOF
+  open "https://id.twitch.tv/oauth2/authorize?client_id=$cid&redirect_uri=http://localhost:8080&response_type=code&scope=user:edit" 2>/dev/null || \
+    echo "Open this URL in your browser:
+https://id.twitch.tv/oauth2/authorize?client_id=$cid&redirect_uri=http://localhost:8080&response_type=code&scope=user:edit"
+  code="$(python3 "$server_py" 2>/dev/null | sed -n 's/^CODE://p' | head -1)"
+  rm -f "$server_py"
+  [[ -n "$code" ]] || { echo "No code received (did you Authorize?)." >&2; exit 1; }
+  local resp new
+  resp="$(curl -s --max-time 10 -X POST https://id.twitch.tv/oauth2/token \
+    -d "grant_type=authorization_code&code=$code&client_id=$cid&client_secret=$sec&redirect_uri=http://localhost:8080")"
+  new="$(printf '%s' "$resp" | jq -r .access_token)"
+  [[ "$new" != "null" && -n "$new" ]] || { echo "Token exchange failed: $resp" >&2; exit 1; }
+  printf '%s' "$resp" | jq --arg cid "$cid" --arg sec "$sec" \
+    '{access_token: .access_token, refresh_token: .refresh_token, client_id: $cid, client_secret: $sec}' > "$BIO_TOKEN_FILE"
+  chmod 600 "$BIO_TOKEN_FILE"
+  echo "Bio OAuth complete — token stored (600). Try: stream-title bio \"...\""
+}
+
+[[ $# -lt 1 ]] && { show_history; exit 0; }
+
+case "$1" in
+  status)
+    check_up
+    echo "Firebot API OK ($FIREBOT_URL)" ;;
+  game)
+    [[ $# -lt 2 ]] && usage
+    value="$(resolve_ref "$GAMES_FILE" "$2")" || exit 1
+    set_game "$value" ;;
+  bio)
+    if [[ $# -lt 2 ]]; then
+      bio_show
+    elif [[ "$2" == "bio-auth" ]]; then
+      usage
+    else
+      bio_set "$2"
+    fi ;;
+  bio-auth)
+    [[ $# -lt 3 ]] && { echo "Usage: stream-title bio-auth <client-id> <client-secret>" >&2; exit 1; }
+    bio_auth "$2" "$3" ;;
+  @*)
+    [[ "$1" =~ ^@[0-9]+$ ]] || usage
+    value="$(resolve_ref "$TITLES_FILE" "$1")" || exit 1
+    set_title "$value" ;;
+  -h|--help|help)
+    usage ;;
+  *)
+    set_title "$1" ;;
+esac

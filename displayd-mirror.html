@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>displayd wall mirror</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #000; width: 1920px; height: 1080px; overflow: hidden; }
+  img { width: 1920px; height: 1080px; object-fit: contain; background: #000; }
+</style>
+</head>
+<body>
+<img id="f" src="http://100.81.88.113:8980/snapshot" alt="">
+<script>
+  // Poll the panel framebuffer; cache-bust so the browser never serves stale.
+  var SNAP = "http://100.81.88.113:8980/snapshot?ts=";
+  var img = document.getElementById("f");
+  setInterval(function () { img.src = SNAP + Date.now(); }, 600);
+</script>
+</body>
+</html>
