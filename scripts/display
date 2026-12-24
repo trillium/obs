@@ -1,0 +1,129 @@
+#!/bin/bash
+# display — turn screens off/on (streaming privacy).
+#
+# Usage:
+#   display down [screen]   — screens off (default: all)
+#   display up [screen]     — screens back on (default: all)
+#   display status          — per-screen state
+#   display screens         — list known screens
+#
+# Screens currently registered: mac (local displays), jumbotron (lnx displayd).
+#
+# EXTEND (template pattern — copy/paste per screen):
+#   1. Write three functions: screen_<name>_down, screen_<name>_up,
+#      screen_<name>_status. Each prints one line and returns 0 on success.
+#   2. Append <name> to SCREENS below. Done — verbs pick it up automatically.
+
+set -euo pipefail
+
+DISPLAYD_URL="${DISPLAYD_URL:-http://lnx:8980}"
+STATE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/obs-display"
+
+# Registry of known screens. Order = execution order for down/up.
+SCREENS="mac jumbotron"
+
+usage() {
+  echo "Usage: display {down|up} [screen] | display {status|screens}" >&2
+  echo "Screens: $SCREENS" >&2
+  exit 1
+}
+
+# ---------------------------------------------------------------- mac (local)
+# macOS has no display-power query, so mac_status reports the last action
+# this tool took (default assumption: on).
+
+mac_state_file() { mkdir -p "$STATE_DIR"; echo "$STATE_DIR/mac"; }
+
+screen_mac_down() {
+  pmset displaysleepnow
+  echo off > "$(mac_state_file)"
+  echo "mac: displays asleep (any key wakes)"
+}
+
+screen_mac_up() {
+  caffeinate -u -t 1
+  echo on > "$(mac_state_file)"
+  echo "mac: wake signal sent"
+}
+
+screen_mac_status() {
+  local state=on
+  [[ -f "$(mac_state_file)" ]] && state="$(cat "$(mac_state_file)")"
+  echo "mac: $state (last action — macOS exposes no live query)"
+  return 0
+}
+
+# ------------------------------------------------------- jumbotron (lnx API)
+# displayd JSON API: POST /screen {"power":"on"|"off"}, GET /state.
+
+jumbotron_post() { # path json
+  curl -s --max-time 5 -X POST "$DISPLAYD_URL$1" \
+    -H 'Content-Type: application/json' -d "$2"
+}
+
+jumbotron_get() { # path
+  curl -s --max-time 5 "$DISPLAYD_URL$1"
+}
+
+screen_jumbotron_down() {
+  jumbotron_post /screen '{"power":"off"}' >/dev/null || {
+    echo "jumbotron: UNREACHABLE ($DISPLAYD_URL)"; return 1; }
+  echo "jumbotron: off"
+}
+
+screen_jumbotron_up() {
+  jumbotron_post /screen '{"power":"on"}' >/dev/null || {
+    echo "jumbotron: UNREACHABLE ($DISPLAYD_URL)"; return 1; }
+  echo "jumbotron: on"
+}
+
+screen_jumbotron_status() {
+  local out power
+  out="$(jumbotron_get /state)" || {
+    echo "jumbotron: UNREACHABLE ($DISPLAYD_URL)"; return 1; }
+  power="$(printf '%s' "$out" | grep -o '"power": *"[a-z]*"' | head -1 | cut -d'"' -f4)"
+  echo "jumbotron: ${power:-unknown} (live from $DISPLAYD_URL/state)"
+}
+
+# ------------------------------------------------------------------- verbs
+
+known_screen() { # name -> 0/1
+  local s
+  for s in $SCREENS; do [[ "$s" == "$1" ]] && return 0; done
+  return 1
+}
+
+for_each_screen() { # verb [screen]
+  local verb="$1" only="${2:-}" s failed=0
+  for s in $SCREENS; do
+    if [[ -n "$only" ]]; then
+      known_screen "$only" || { echo "Unknown screen: $only (try: display screens)" >&2; exit 1; }
+      [[ "$s" == "$only" ]] || continue
+    fi
+    "screen_${s}_${verb}" || failed=1
+  done
+  return "$failed"
+}
+
+maybe_warn_live() {
+  local obs_cli
+  obs_cli="$(cd "$(dirname "$0")" && pwd)/obs"
+  if [[ -x "$obs_cli" ]] && "$obs_cli" status 2>/dev/null | grep -q "stream=YES"; then
+    echo "Note: OBS is LIVE — sleeping displays will black out display captures." >&2
+  fi
+}
+
+[[ $# -lt 1 ]] && usage
+
+case "$1" in
+  down)
+    maybe_warn_live
+    for_each_screen down "${2:-}" ;;
+  up)
+    for_each_screen up "${2:-}" ;;
+  status)
+    for_each_screen status "${2:-}" ;;
+  screens)
+    echo "$SCREENS" | tr ' ' '\n' ;;
+  *) usage ;;
+esac

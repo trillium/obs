@@ -1,0 +1,7 @@
+{
+	"name": "obs",
+	"private": true,
+	"scripts": {
+		"dev": "cd obs-control-center && pnpm dev"
+	}
+}
